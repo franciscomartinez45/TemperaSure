@@ -1,0 +1,536 @@
+[
+  {
+    "id": "a5f0c1d2e3b40010",
+    "type": "ui-base",
+    "name": "IoT@UCI",
+    "path": "/dashboard",
+    "appIcon": "",
+    "includeClientData": true,
+    "acceptsClientConfig": [
+      "ui-notification",
+      "ui-control"
+    ],
+    "showPathInSidebar": false,
+    "headerContent": "page",
+    "navigationStyle": "default",
+    "titleBarStyle": "default",
+    "showReconnectNotification": true,
+    "notificationDisplayTime": 1,
+    "showDisconnectNotification": true,
+    "allowInstall": false
+  },
+  {
+    "id": "a5f0c1d2e3b40011",
+    "type": "ui-theme",
+    "name": "IoT@UCI theme",
+    "colors": {
+      "surface": "#0064a4",
+      "primary": "#0064a4",
+      "bgPage": "#f8fafc",
+      "groupBg": "#ffffff",
+      "groupOutline": "#e2e8f0"
+    },
+    "sizes": {
+      "density": "default",
+      "pagePadding": "12px",
+      "groupGap": "12px",
+      "groupBorderRadius": "6px",
+      "widgetGap": "12px"
+    }
+  },
+  {
+    "id": "a5f0c1d2e3b40021",
+    "type": "tls-config",
+    "name": "Verify broker (system CAs)",
+    "cert": "",
+    "key": "",
+    "ca": "",
+    "certname": "",
+    "keyname": "",
+    "caname": "",
+    "servername": "",
+    "verifyservercert": true,
+    "alpnprotocol": ""
+  },
+  {
+    "id": "a5f0c1d2e3b40020",
+    "type": "mqtt-broker",
+    "name": "EMQX Serverless",
+    "broker": "YOUR-DEPLOYMENT-ADDRESS.emqxsl.com",
+    "port": "8883",
+    "tls": "a5f0c1d2e3b40021",
+    "clientid": "",
+    "autoConnect": true,
+    "usetls": true,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true,
+    "autoUnsubscribe": true,
+    "birthTopic": "",
+    "birthQos": "0",
+    "birthRetain": "false",
+    "birthPayload": "",
+    "birthMsg": {},
+    "closeTopic": "",
+    "closeQos": "0",
+    "closeRetain": "false",
+    "closePayload": "",
+    "closeMsg": {},
+    "willTopic": "",
+    "willQos": "0",
+    "willRetain": "false",
+    "willPayload": "",
+    "willMsg": {},
+    "userProps": "",
+    "sessionExpiry": ""
+  },
+  {
+    "id": "7e5a0c1d2e3b0001",
+    "type": "tab",
+    "label": "TemperaSure",
+    "disabled": false,
+    "info": "CS244P Team 10 project. Box ts-01 -> EMQX (MQTT over TLS) -> this flow -> dashboard at http://localhost:1880/dashboard/temperasure"
+  },
+  {
+    "id": "7e5a0c1d2e3b0012",
+    "type": "ui-page",
+    "name": "TemperaSure",
+    "ui": "a5f0c1d2e3b40010",
+    "path": "/temperasure",
+    "icon": "thermometer",
+    "layout": "grid",
+    "theme": "a5f0c1d2e3b40011",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": 0,
+        "cols": 3
+      },
+      {
+        "name": "Tablet",
+        "px": 576,
+        "cols": 6
+      },
+      {
+        "name": "Small Desktop",
+        "px": 768,
+        "cols": 9
+      },
+      {
+        "name": "Desktop",
+        "px": 1024,
+        "cols": 12
+      }
+    ],
+    "order": 3,
+    "className": "",
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "7e5a0c1d2e3b0013",
+    "type": "ui-group",
+    "name": "Box ts-01",
+    "page": "7e5a0c1d2e3b0012",
+    "width": 6,
+    "height": 1,
+    "order": 1,
+    "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "7e5a0c1d2e3b0014",
+    "type": "ui-group",
+    "name": "History",
+    "page": "7e5a0c1d2e3b0012",
+    "width": 6,
+    "height": 1,
+    "order": 2,
+    "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "7e5a0c1d2e3b0101",
+    "type": "comment",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Before you deploy: read the steps (double-click me)",
+    "info": "1. Same Node-RED as Lab 5? Import this file; Node-RED lists 4 nodes that already exist\n   (EMQX broker, TLS, dashboard base, theme). Leave them unticked and click\n   'Import selected'. This tab then uses the broker you already set up.\n2. Fresh Node-RED: double-click an MQTT-in node, click the pencil next to 'EMQX Serverless'.\n   Connection tab: Server = your EMQX deployment address, Port 8883, 'Use TLS' ticked.\n   Security tab: your EMQX username and password.\n3. Deploy. Open http://localhost:1880/dashboard/temperasure",
+    "x": 210,
+    "y": 40,
+    "wires": []
+  },
+  {
+    "id": "7e5a0c1d2e3b0102",
+    "type": "mqtt in",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "reading",
+    "topic": "iot/T10/ts-01/telemetry",
+    "qos": "1",
+    "datatype": "json",
+    "broker": "a5f0c1d2e3b40020",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 150,
+    "y": 120,
+    "wires": [
+      [
+        "7e5a0c1d2e3b0103",
+        "7e5a0c1d2e3b0105"
+      ]
+    ]
+  },
+  {
+    "id": "7e5a0c1d2e3b0103",
+    "type": "debug",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "raw reading",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "statusVal": "",
+    "statusType": "auto",
+    "x": 370,
+    "y": 120,
+    "wires": []
+  },
+  {
+    "id": "7e5a0c1d2e3b0104",
+    "type": "comment",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "reading -> widgets + alerts",
+    "info": "'split reading' turns one JSON reading into one value per widget:\n  out 1 temp in °F      -> Temperature gauge + chart (nothing if temp_c is null)\n  out 2 status + limits -> 'Box status' text\n  out 3 seq/ts/rssi     -> 'Last reading' text (also counts gaps in seq = lost messages)\n  out 4 alert           -> notification, only when the status CHANGES to alarm or fault",
+    "x": 180,
+    "y": 80,
+    "wires": []
+  },
+  {
+    "id": "7e5a0c1d2e3b0105",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "split reading",
+    "func": "// One TemperaSure reading -> one value per dashboard widget.\n// msg.payload = {\"device_id\":\"ts-01\",\"seq\":12,\"ts\":\"2026-11-16T18:04:00Z\",\"temp_c\":22.40,\"status\":\"ok\",\n//                \"limits_c\":[20.0,25.0],\"buffered\":false,\"sim\":false,\"rssi\":-61,\"uptime_s\":420}\nconst d = msg.payload;\nif (typeof d !== 'object' || d === null) return null;\n\n// Lost-message check: seq should go up by exactly 1. A smaller seq means the device rebooted.\nconst lastSeq = context.get('lastSeq');\nlet lost = context.get('lost') || 0;\nif (typeof lastSeq === 'number' && d.seq > lastSeq + 1) lost += d.seq - lastSeq - 1;\ncontext.set('lastSeq', d.seq);\ncontext.set('lost', lost);\n\n// The device sends Celsius (sensor units, Progress Report schema); people see Fahrenheit.\nconst toF = (c) => Math.round((c * 9 / 5 + 32) * 10) / 10;\nconst sim = d.sim ? ' (SIM: knob, not the sensor)' : '';\nconst limits = Array.isArray(d.limits_c) ? `${toF(d.limits_c[0])}-${toF(d.limits_c[1])} °F` : '?';\nconst words = {\n    ok: 'OK',\n    warn: 'WARNING: near a limit',\n    alarm: 'ALARM: outside the limits',\n    fault: 'FAULT: no sensor reading',\n};\nconst when = d.ts ? new Date(d.ts).toLocaleString() : 'device clock not set';\n\n// temp_c is null when there is no reading (status \"fault\"): send nothing to the gauge and chart.\nconst temp   = typeof d.temp_c === 'number' ? { topic: 'Temperature (°F)', payload: toF(d.temp_c) } : null;\nconst status = { payload: `${words[d.status] || d.status} | limits ${limits}${sim}` };\nconst info   = { payload: `seq ${d.seq} | ${when} | RSSI ${d.rssi} dBm | up ${d.uptime_s} s | lost ${lost}` };\n\n// Alert only when the status CHANGES to alarm or fault, not on every reading.\nconst prev = context.get('status');\ncontext.set('status', d.status);\nlet alert = null;\nif ((d.status === 'alarm' || d.status === 'fault') && prev !== d.status) {\n    const t = typeof d.temp_c === 'number' ? `${toF(d.temp_c).toFixed(1)} °F` : 'no reading';\n    alert = { payload: `ALERT: box ${d.device_id} ${d.status.toUpperCase()} (${t}, limits ${limits}) at ${when}${sim}` };\n}\n\nreturn [temp, status, info, alert];\n",
+    "outputs": 4,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "outputLabels": [
+      "temp °F",
+      "box status",
+      "info",
+      "alert"
+    ],
+    "x": 380,
+    "y": 180,
+    "wires": [
+      [
+        "7e5a0c1d2e3b0106",
+        "7e5a0c1d2e3b0109"
+      ],
+      [
+        "7e5a0c1d2e3b0107"
+      ],
+      [
+        "7e5a0c1d2e3b0108"
+      ],
+      [
+        "7e5a0c1d2e3b010d",
+        "7e5a0c1d2e3b010e"
+      ]
+    ]
+  },
+  {
+    "id": "7e5a0c1d2e3b0106",
+    "type": "ui-gauge",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Temperature gauge",
+    "group": "7e5a0c1d2e3b0013",
+    "order": 2,
+    "width": 6,
+    "height": 3,
+    "gtype": "gauge-half",
+    "gstyle": "needle",
+    "title": "Temperature",
+    "alwaysShowTitle": false,
+    "floatingTitlePosition": "top-left",
+    "units": "°F",
+    "icon": "",
+    "prefix": "",
+    "suffix": "",
+    "segments": [
+      {
+        "from": "60",
+        "color": "#f44336"
+      },
+      {
+        "from": "68",
+        "color": "#ff9800"
+      },
+      {
+        "from": "69.8",
+        "color": "#4caf50"
+      },
+      {
+        "from": "75.2",
+        "color": "#ff9800"
+      },
+      {
+        "from": "77",
+        "color": "#f44336"
+      }
+    ],
+    "min": 60,
+    "max": 85,
+    "sizeThickness": 16,
+    "sizeGap": 4,
+    "sizeKeyThickness": 8,
+    "styleRounded": true,
+    "styleGlow": false,
+    "className": "",
+    "value": "payload",
+    "valueType": "msg",
+    "x": 640,
+    "y": 140,
+    "wires": []
+  },
+  {
+    "id": "7e5a0c1d2e3b0107",
+    "type": "ui-text",
+    "z": "7e5a0c1d2e3b0001",
+    "group": "7e5a0c1d2e3b0013",
+    "order": 1,
+    "width": 6,
+    "height": 1,
+    "name": "Box status text",
+    "label": "Box status",
+    "format": "{{msg.payload}}",
+    "layout": "row-spread",
+    "style": false,
+    "font": "",
+    "fontSize": 16,
+    "color": "#717171",
+    "wrapText": false,
+    "className": "",
+    "value": "payload",
+    "valueType": "msg",
+    "x": 650,
+    "y": 180,
+    "wires": []
+  },
+  {
+    "id": "7e5a0c1d2e3b0108",
+    "type": "ui-text",
+    "z": "7e5a0c1d2e3b0001",
+    "group": "7e5a0c1d2e3b0013",
+    "order": 4,
+    "width": 6,
+    "height": 1,
+    "name": "Last reading text",
+    "label": "Last reading",
+    "format": "{{msg.payload}}",
+    "layout": "row-spread",
+    "style": false,
+    "font": "",
+    "fontSize": 14,
+    "color": "#717171",
+    "wrapText": false,
+    "className": "",
+    "value": "payload",
+    "valueType": "msg",
+    "x": 650,
+    "y": 220,
+    "wires": []
+  },
+  {
+    "id": "7e5a0c1d2e3b0109",
+    "type": "ui-chart",
+    "z": "7e5a0c1d2e3b0001",
+    "group": "7e5a0c1d2e3b0014",
+    "name": "Temperature chart",
+    "label": "Temperature (°F), last 24 h",
+    "order": 1,
+    "chartType": "line",
+    "category": "topic",
+    "categoryType": "msg",
+    "xAxisLabel": "",
+    "xAxisProperty": "",
+    "xAxisPropertyType": "timestamp",
+    "xAxisType": "time",
+    "xAxisFormat": "",
+    "xAxisFormatType": "auto",
+    "xmin": "",
+    "xmax": "",
+    "yAxisLabel": "",
+    "yAxisProperty": "payload",
+    "yAxisPropertyType": "msg",
+    "ymin": "",
+    "ymax": "",
+    "bins": 10,
+    "action": "append",
+    "stackSeries": false,
+    "pointShape": "circle",
+    "pointRadius": 3,
+    "showLegend": false,
+    "removeOlder": 1,
+    "removeOlderUnit": "86400",
+    "removeOlderPoints": "",
+    "colors": [
+      "#0064a4",
+      "#FF0000",
+      "#FF7F0E",
+      "#2CA02C",
+      "#A347E1",
+      "#D62728",
+      "#FF9896",
+      "#9467BD",
+      "#C5B0D5"
+    ],
+    "textColor": [
+      "#666666"
+    ],
+    "textColorDefault": true,
+    "gridColor": [
+      "#e5e5e5"
+    ],
+    "gridColorDefault": true,
+    "width": 6,
+    "height": 4,
+    "className": "",
+    "interpolation": "linear",
+    "x": 900,
+    "y": 140,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "7e5a0c1d2e3b010a",
+    "type": "mqtt in",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "status (Last Will)",
+    "topic": "iot/T10/ts-01/status",
+    "qos": "1",
+    "datatype": "utf8",
+    "broker": "a5f0c1d2e3b40020",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 150,
+    "y": 320,
+    "wires": [
+      [
+        "7e5a0c1d2e3b010b",
+        "7e5a0c1d2e3b010c"
+      ]
+    ]
+  },
+  {
+    "id": "7e5a0c1d2e3b010b",
+    "type": "ui-text",
+    "z": "7e5a0c1d2e3b0001",
+    "group": "7e5a0c1d2e3b0013",
+    "order": 3,
+    "width": 6,
+    "height": 1,
+    "name": "Connection text",
+    "label": "Connection",
+    "format": "{{msg.payload}}",
+    "layout": "row-spread",
+    "style": false,
+    "font": "",
+    "fontSize": 16,
+    "color": "#717171",
+    "wrapText": false,
+    "className": "",
+    "value": "payload",
+    "valueType": "msg",
+    "x": 400,
+    "y": 300,
+    "wires": []
+  },
+  {
+    "id": "7e5a0c1d2e3b010c",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "offline detector",
+    "func": "// Fire an alert only when the device status CHANGES to \"offline\".\n// msg.payload is \"online\" (published by the device) or \"offline\" (its Last Will, sent by the\n// broker, or a clean goOfflineCleanly()). Both are retained.\nconst state = String(msg.payload).trim();\nconst prev = context.get('state');      // undefined right after a Deploy / restart\ncontext.set('state', state);\n\nif (state === 'offline' && prev !== 'offline') {\n    // prev === undefined: Node-RED just connected and got the retained \"offline\",\n    // so the device is already offline. That is worth an alert too.\n    const when = new Date().toLocaleString();\n    const note = msg.retain ? ' (retained: it was already offline when the dashboard connected)' : '';\n    return { payload: `ALERT: box ts-01 offline at ${when}${note}` };\n}\nreturn null;   // same state again, or back online: no alert\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 400,
+    "y": 360,
+    "wires": [
+      [
+        "7e5a0c1d2e3b010d",
+        "7e5a0c1d2e3b010e"
+      ]
+    ]
+  },
+  {
+    "id": "7e5a0c1d2e3b010d",
+    "type": "ui-notification",
+    "z": "7e5a0c1d2e3b0001",
+    "ui": "a5f0c1d2e3b40010",
+    "position": "top right",
+    "colorDefault": false,
+    "color": "#c62828",
+    "displayTime": "0",
+    "showCountdown": false,
+    "outputs": 1,
+    "allowDismiss": true,
+    "dismissText": "Dismiss",
+    "allowConfirm": false,
+    "confirmText": "Confirm",
+    "raw": false,
+    "className": "",
+    "name": "Alerts: offline + alarm (stay until dismissed)",
+    "x": 720,
+    "y": 340,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "7e5a0c1d2e3b010e",
+    "type": "debug",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "alerts",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "statusVal": "",
+    "statusType": "auto",
+    "x": 650,
+    "y": 400,
+    "wires": []
+  },
+  {
+    "id": "7e5a0c1d2e3b010f",
+    "type": "comment",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Optional: email alert",
+    "info": "Install node-red-node-email (Menu > Manage palette), add an 'e-mail' output node, and wire it after 'offline detector' and output 4 of 'split reading'. Use an app password, never your UCI password. Not required for the rubric.",
+    "x": 400,
+    "y": 440,
+    "wires": []
+  }
+]
