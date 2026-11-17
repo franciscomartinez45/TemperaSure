@@ -359,7 +359,7 @@
     "z": "7e5a0c1d2e3b0001",
     "group": "7e5a0c1d2e3b0014",
     "name": "Temperature chart",
-    "label": "Temperature (°F), last 24 h",
+    "label": "Temperature (°F), last hour",
     "order": 1,
     "chartType": "line",
     "category": "topic",
@@ -384,7 +384,7 @@
     "pointRadius": 3,
     "showLegend": false,
     "removeOlder": 1,
-    "removeOlderUnit": "86400",
+    "removeOlderUnit": "3600",
     "removeOlderPoints": "",
     "colors": [
       "#0064a4",

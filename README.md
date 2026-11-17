@@ -65,7 +65,7 @@ Limits, warning margin and the calibration offset (`TEMP_OFFSET_C`, set after th
 are constants in °C at the top of `src/main.cpp`.
 
 ## Messages
-The ESP32 checks the temperature every 10 s. It sends a reading every 10 minutes, right away on
+The ESP32 checks the temperature every 10 s. It sends a reading every 10 s (like Lab 5, so the dashboard chart moves live), right away on
 any status change, and right after every (re)connect.
 
 | Topic | Payload |
@@ -105,7 +105,7 @@ and `sim`, `rssi` and the `fault` status are new.
 2. **`setInsecure()`** is still in `configureMqtt()`. Another team reviews this repository for
    security (due Mon Nov 23); merge Lab 6 Part A before then.
 3. **Reporting interval.** The architecture and data-schema sections say every 10 minutes; the
-   power budget and cloud-cost sections assume a 60 s cycle. The code uses 10 minutes
-   (`PUBLISH_PERIOD_MS`). Pick one and update the other numbers.
+   power budget and cloud-cost sections assume a 60 s cycle. The code now uses 10 s
+   (`PUBLISH_PERIOD_MS`), like Lab 5, so the chart updates live. Update the report's numbers to match.
 
 **Never commit passwords.** `.gitignore` is included. Type `FORGET` before you return the kit.

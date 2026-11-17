@@ -52,11 +52,11 @@ constexpr float HYSTERESIS_C  = 0.2f;
 // TEMP_OFFSET_C = reference - BMP280 reading.
 constexpr float TEMP_OFFSET_C = 0.0f;
 
-// Timing. The Progress Report says "every 10 minutes and immediately on any status change".
-// We check the temperature much more often than we send, so the local alarm and the
-// "immediately on change" message react within SENSE_PERIOD_MS.
+// Timing: a reading every 10 s (like Lab 5, so the dashboard chart moves live) and immediately
+// on any status change. The local alarm and the "immediately on change" message react within
+// SENSE_PERIOD_MS.
 constexpr uint32_t SENSE_PERIOD_MS    = 10000;     // read + decide every 10 s
-constexpr uint32_t PUBLISH_PERIOD_MS  = 600000;    // routine reading every 10 min
+constexpr uint32_t PUBLISH_PERIOD_MS  = 10000;     // routine reading every 10 s
 constexpr uint32_t MIN_PUBLISH_GAP_MS = 2000;      // never send status-change messages faster
 
 // Network (same values and reasoning as Lab 5)
