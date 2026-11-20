@@ -1,111 +1,64 @@
 # TemperaSure (CS244P Fall 2026, Team 10)
 
-A temperature monitor for a medicine storage box kept at room temperature (68–77 °F, which is 20–25 °C). A BMP280 inside the box
-measures the air temperature. The ESP32 outside the box warns the person at the box with LEDs, a
-buzzer and the OLED, and sends each reading to a dashboard a caregiver can check from anywhere.
-The alarm runs on the ESP32, so it still works when the network is down.
+A room-temperature medicine-box monitor. A BMP280 in the box feeds an ESP32, which drives the LEDs, buzzer and OLED locally and publishes readings over Wi-Fi, TLS and MQTT to EMQX. Node-RED stores readings in SQLite, displays history, and sends email on alarm, sensor-fault and Last Will transitions. Local alarms and threshold editing work without Wi-Fi.
 
-```
-BMP280 (in box) --I2C--> ESP32 --Wi-Fi/TLS/MQTT:8883--> EMQX broker --> Node-RED dashboard --> caregiver
-                           |
-                           +--> green/yellow/red LED, buzzer, OLED --> person at the box
-```
+## Build and run the ESP32
 
-This code started from our Lab 5 solution. See [Where each piece comes from](#where-each-piece-comes-from)
-for what is done and what still has to be merged or built.
+1. Build the normal firmware with PlatformIO (`pio run -e esp32dev`) and upload it. The normal build uses the BMP280; it never substitutes the knob for the sensor.
+2. Open Serial Monitor at 115200. A board provisioned with Lab 5 keeps its Wi-Fi and MQTT credentials in the `iot-lab5` NVS namespace. Otherwise enter them when prompted. `PROVISION` changes them; `FORGET` erases credentials but leaves temperature limits intact.
+3. The board needs a correct NTP clock to verify the EMQX Serverless certificate. The trusted DigiCert Global Root CA is in `include/broker_ca.h`; check the deployment's current CA before a production demonstration. MQTT will wait for NTP rather than connect without certificate verification.
 
-## Build and run
-1. Open this folder in VS Code with PlatformIO and build once to download the libraries.
-2. Upload and open the Serial Monitor (115200). A board provisioned in Lab 5 keeps its Wi-Fi and
-   broker credentials (same NVS namespace). Otherwise type them when asked. They are stored in
-   the board's NVS flash, never in this repository.
-3. Node-RED: import `nodered/flows.json`, Deploy, open http://localhost:1880/dashboard/temperasure
-   - **Same Node-RED as Lab 5:** Node-RED lists 4 nodes that already exist (EMQX broker, TLS,
-     dashboard base, theme). Leave them unticked and click *Import selected*. The new tab then
-     uses the broker you already set up.
-   - **Fresh Node-RED:** set the broker address, username and password in the *EMQX Serverless*
-     config node (see the comment node in the flow).
+The ESP32 senses every **10 seconds**, queues a routine reading every **10 minutes**, and queues a reading immediately on a status change, limit save, or MQTT reconnect. The buzzer warns every 30 seconds in `warn` and every 2 seconds in `alarm` or `fault`. An MQTT Last Will publishes retained `offline` on an unexpected disconnect. Deep sleep is intentionally disabled because it would break the persistent MQTT connection and Last Will behavior.
 
-Serial commands at startup: `PROVISION` / `FORGET` (3 s window, press EN to reboot).
-While running: `HELP`, `STATUS`, `PUB`, `PROVISION`, `FORGET`.
+### Set the alarm range on the box
 
-**Bench build** (`pio run -e esp32dev-bench -t upload`) adds `SIM`, which toggles the knob in as a
-stand-in for the sensor (59 to 86 °F), so every status can be shown on the bench. Readings
-sent in SIM mode carry `"sim":true`. The normal build has no SIM command, so nothing can feed fake
-temperatures into the alarm. Never use the bench build for the 72-hour run or the final demo.
+The default alarm range is **68–80°F**. Hold button 1 (GPIO 32) for about 0.8 seconds to edit. Press button 1 to switch between the lower and upper limits. Turn the potentiometer (GPIO 34) to select 60–90°F in 0.5°F steps. When switching fields, turn the knob near the displayed value before it takes control; this prevents an accidental jump. Press button 2 (GPIO 33) to save, or hold it to cancel. The editor also cancels after 30 seconds without input. The upper limit must be at least 4°F above the lower limit.
 
-Near either limit (below 69.8 °F or above 75.2 °F) the box is in `warn`, so the normal build beeps every 30 s on a warm or cool bench.
+Below the lower limit or at/above the upper limit is `alarm`. The yellow `warn` band starts 1.8°F above the lower limit and 1°F below the upper limit. The OLED shows the draft range while editing. Only saving writes to the separate `ts-limits` NVS namespace; a bad saved range falls back to 68–80°F. A save rechecks the sensor and publishes the range even if the alarm state did not change.
 
-## Wiring (team kit, nothing extra)
+**Bench build:** `pio run -e esp32dev-bench -t upload` adds Serial command `SIM` to use the knob as a fake sensor (59–86°F). Simulated readings carry `"sim":true`. Editing limits temporarily pauses the simulator, then resumes it. Do not use this build for the 72-hour run or final demo.
+
+### Wiring
+
 | Part | Pins |
 |---|---|
 | BMP280 | I2C SDA 21, SCL 22, address 0x76 |
 | LEDs | red GPIO 2, yellow GPIO 4, green GPIO 15 |
-| Buzzer (passive) | GPIO 27 |
-| Potentiometer (bench build only) | wiper on GPIO 34 |
-| SPI OLED 128x64 | CS 5, DC 16, RES 17 (SCK 18, MOSI 23) |
-| ATECC608A (not used yet) | I2C 0x60 |
+| Buzzer | GPIO 27 |
+| Button 1 / Button 2 | GPIO 32 / 33, wired to GND, internal pull-ups |
+| Potentiometer | wiper GPIO 34 (ADC1), ends at 3.3 V and GND |
+| SPI OLED 128×64 | CS 5, DC 16, RES 17, SCK 18, MOSI 23 |
 
-## Units
-People see **Fahrenheit**: the OLED, Serial output, dashboard and alerts. Inside the firmware and
-in the messages everything stays **Celsius**, the sensor's own unit and the unit in the Progress
-Report schema (`temp_c`, `limits_c`). The dashboard converts.
-
-## Decision logic
-| Temperature | Status | LED | Buzzer |
-|---|---|---|---|
-| 69.8–75.2 °F (21–24 °C) | `ok` | green | off |
-| 68–69.8 °F or 75.2–77 °F (20–21 °C or 24–25 °C) | `warn` | yellow | short beep every 30 s |
-| below 68 °F or above 77 °F (below 20 °C or above 25 °C) | `alarm` | red | short beep every 2 s |
-| no believable reading | `fault` | red | short beep every 2 s |
-
-The status gets worse at once but only gets better once the reading is 0.2 °C (0.36 °F) inside
-the better band, so a reading sitting on a boundary doesn't flip the status every few seconds.
-Limits, warning margin and the calibration offset (`TEMP_OFFSET_C`, set after the ice-water test)
-are constants in °C at the top of `src/main.cpp`.
-
-## Messages
-The ESP32 checks the temperature every 10 s. It sends a reading every 10 minutes, right away on
-any status change, and right after every (re)connect.
+## MQTT and delivery
 
 | Topic | Payload |
 |---|---|
 | `iot/T10/ts-01/telemetry` | JSON reading, QoS 0, not retained |
-| `iot/T10/ts-01/status` | `online` / `offline`, retained. `offline` is the Last Will. |
+| `iot/T10/ts-01/status` | retained `online` / Last Will `offline` |
+| `iot/T10/ts-01/ack` | Node-RED JSON `{boot_id,seq}` after SQLite commit |
 
-```json
-{"device_id":"ts-01","seq":12,"ts":"2026-11-16T18:04:00Z","temp_c":22.40,"status":"ok",
- "limits_c":[20.0,25.0],"buffered":false,"sim":false,"rssi":-61,"uptime_s":420}
-```
+Each queued reading is a snapshot of temperature, status, limits, UTC sample time (or `null` before NTP), uptime, RSSI and simulation flag. It has a new `boot_id` per startup and a `seq` allocated when queued. Its `buffered` field is true when it was queued offline or waits more than 30 seconds to be delivered. Node-RED deduplicates by `(device_id,boot_id,seq)` and ACKs both new and already-saved records. The ESP32 removes only a matching ACK from the queue head, retrying after 5 seconds otherwise.
 
-`ts` comes from NTP and is `null` until the clock is set; `temp_c` is `null` when the status is
-`fault`. Compared with the Progress Report schema: `sig` is missing (signing is not merged yet),
-and `sim`, `rssi` and the `fault` status are new.
+The **384-record RAM ring** continues to queue readings without Wi-Fi or Node-RED. On overflow, it drops the oldest record and increments `dropped`, included in telemetry and Serial `STATUS`. **Power loss or flashing loses all unacknowledged records.** If the Mac sleeps or is off, database writes, ACKs, the dashboard and email pause; the ESP32 keeps its local alarm and RAM queue while powered.
 
-## Where each piece comes from
-| Piece | Source | State |
-|---|---|---|
-| Credentials in NVS, typed over Serial | Lab 5 | done |
-| Wi-Fi + MQTT over TLS, reconnect with backoff, Last Will | Lab 5 | done |
-| `seq` / `uptime_s` for gaps and resets, Node-RED dashboard + offline alert | Lab 5 | done |
-| 20–25 °C (68–77 °F) decision, LEDs, buzzer, large-digit OLED in °F, alarm notification | project | done |
-| `ts` (NTP), status-change messages | project | done |
-| Broker certificate verification (`setCACert`) instead of `setInsecure()` | Lab 6 Part A | **to merge** |
-| ATECC608A signing (`sig`), replay check on the server side | Lab 6 Part C, Activity 8 | **to merge** |
-| Deep sleep between readings, OLED only on button/warning | project | to build |
-| 1-hour offline buffer (up to 60 readings, `buffered:true`) | project | to build |
-| Watchdog timer | project | to build |
-| Alarm history view, viewer/admin roles on the dashboard | project | to build |
+## Node-RED and Docker
 
-## Open issues
-1. **Deep sleep vs. Last Will.** The offline signal today is the MQTT Last Will (15 s keepalive).
-   Once the ESP32 sleeps between readings it will drop the connection every cycle, and the
-   dashboard would show it offline all the time. The Progress Report's "offline after 5 minutes
-   without data" has to become a no-data timer on the dashboard/server side.
-2. **`setInsecure()`** is still in `configureMqtt()`. Another team reviews this repository for
-   security (due Mon Nov 23); merge Lab 6 Part A before then.
-3. **Reporting interval.** The architecture and data-schema sections say every 10 minutes; the
-   power budget and cloud-cost sections assume a 60 s cycle. The code uses 10 minutes
-   (`PUBLISH_PERIOD_MS`). Pick one and update the other numbers.
+The flow is `nodered/flows.json`. It expects `@flowfuse/node-red-dashboard`, `node-red-node-sqlite` and `node-red-node-email`; the Dockerfile installs all three. SQLite lives at `/data/temperasure.sqlite` inside the existing `node_red_data` volume. The flow initializes `nodered/schema.sql` on deploy, writes readings with a prepared statement, and ACKs only after SQLite returns successfully. Database triggers track alarm and fault starts, ends, peak temperatures and durations; Last Will transitions create offline events. The dashboard reloads the last 24 hours of readings and recent events from SQLite, including after a Node-RED restart. Simulated readings are marked and do not create real alarm history or email.
 
-**Never commit passwords.** `.gitignore` is included. Type `FORGET` before you return the kit.
+To reuse the existing Lab 5 volume:
+
+1. Start Docker Desktop. Stop the old `lab5-nodered` container if it owns port 1880; **do not delete its volume**. Confirm the named volume is `node_red_data` (`docker volume ls`).
+2. On this Mac, `.env` and `.admin-password` have already been created locally with mode 0600. The latter holds the generated editor admin password; both are ignored by Git. To set your own password later, generate a bcrypt hash with `htpasswd -nB admin`, copy only the part after `admin:` into `.env`, and restart Compose. Put recipient addresses in `.env` too (see `nodered/env.example`). The Compose settings wrapper loads the volume's existing `/data/settings.js`, then requires the admin login for the editor and Admin API.
+3. Run `docker compose up -d --build`. On this Mac the new flow has already been merged into the existing volume without replacing its Lab 5 nodes. On a fresh host, open `http://localhost:1880`, import `nodered/flows.json` and deploy. When importing into an existing Lab 5 instance, leave its broker, TLS and dashboard config nodes unticked so the flow reuses them. Confirm the broker config has your EMQX address and credentials.
+4. Open the `Gmail alerts` e-mail node. Set the team Gmail address and its app password in Node-RED's credential fields; use `smtp.gmail.com`, port 465 and secure TLS. Recipient addresses come from `ALERT_RECIPIENTS` in `.env`. Credentials stay in the Docker volume, not Git. No email is sent when that environment variable is empty.
+5. Open `http://localhost:1880/dashboard/temperasure` on this Mac. Compose binds port 1880 only to `127.0.0.1`, so the dashboard and editor are not reachable from other devices. Keep the Mac and Docker running while local monitoring is needed.
+
+To migrate later, move the `node_red_data` volume and this repository to the new host, then change the external volume or restore it there. Do not commit `.env`, Node-RED credential files or the database.
+
+## Verification and remaining work
+
+Build both PlatformIO environments. On the physical board, test limit editing, cancel, timeout, reboot persistence, both alarm boundaries, offline operation, reconnect/ACK and queue overflow. In Node-RED, verify duplicate telemetry produces one database row, no ACK is emitted after a failed write, history survives restart, and alarm/fault/offline/recovery each send one email per live transition. Confirm the editor requires the admin password while the local dashboard opens. The 72-hour reliability run is a team-operated validation.
+
+ATECC608A signing, watchdog work and any power-saving design are separate future work. The current project intentionally uses Last Will rather than a no-data timeout.
+
+**Never commit passwords.** `PROVISION` and `FORGET` change only the board's stored network credentials.

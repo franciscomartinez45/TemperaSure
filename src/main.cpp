@@ -10,11 +10,12 @@
 #include "iot_common.h"
 #include "iot_display.h"
 #include "iot_provision.h"
+#include "broker_ca.h"
 
 // TemperaSure (CS244P Fall 2026, Team 10): a storage-box temperature monitor.
 //
 // A BMP280 inside the box measures the air temperature. The ESP32 outside the box compares it
-// with the limits for the stored item (20-25 C = 68-77 F), warns the person at the box with
+// with the limits for the stored item (68-80 F), warns the person at the box with
 // LEDs, a buzzer and the OLED, and sends each reading to the cloud for the caregiver's dashboard.
 // The alarm runs on the ESP32, so it still works when the network is down.
 //
@@ -23,12 +24,12 @@
 //                     +--> green/yellow/red LED, buzzer, OLED (local alarm)
 //
 // Started from our Lab 5 code (Wi-Fi + MQTT over TLS, credentials in NVS, Last Will, reconnect
-// with backoff). Not done yet, see README.md: ATECC608A signing and CA verification (Lab 6),
-// deep sleep, the 1-hour offline buffer, a watchdog.
+// with backoff). ATECC608A signing and a watchdog remain future work; see README.md.
 //
 // Topics:
-//   iot/T10/ts-01/telemetry  JSON reading (see publishTelemetry), QoS 0, not retained
+//   iot/T10/ts-01/telemetry  JSON reading (see sendQueueHead), QoS 0, not retained
 //   iot/T10/ts-01/status     "online" / "offline", retained. "offline" is the Last Will.
+//   iot/T10/ts-01/ack        Node-RED confirms SQLite insert with {boot_id,seq}.
 //
 // Serial commands at startup:  PROVISION (re-enter credentials), FORGET (erase them)
 // Serial commands while running: HELP, STATUS, PUB, PROVISION, FORGET
@@ -41,10 +42,15 @@
 // Units: everything inside the firmware and in the messages is Celsius (the sensor's unit and
 // the Progress Report schema). People see Fahrenheit: the OLED, Serial output and dashboard.
 //
-// Limits for the stored item: 20-25 C = 68-77 F.
-constexpr float LIMIT_LOW_C   = 20.0f;  // below this (68 F): alarm
-constexpr float LIMIT_HIGH_C  = 25.0f;  // above this (77 F): alarm
-constexpr float WARN_MARGIN_C = 1.0f;   // within 1 C = 1.8 F of a limit (below 69.8 F or above 75.2 F): warn
+// Limits default to 68-80 F. The user edits them in 0.5 F steps; convert for comparison.
+constexpr int16_t DEFAULT_LOW_X2 = 136;   // 68 F
+constexpr int16_t DEFAULT_HIGH_X2 = 160;  // 80 F
+constexpr int16_t MIN_LIMIT_X2 = 120;     // 60 F
+constexpr int16_t MAX_LIMIT_X2 = 180;     // 90 F
+constexpr int16_t MIN_GAP_X2 = 8;        // 4 F
+constexpr float WARN_LOW_MARGIN_C = 1.0f;      // 1.8 F above the lower alarm limit
+constexpr float WARN_HIGH_MARGIN_C = 5.0f / 9; // 1 F below the upper alarm limit
+int16_t limitLowX2 = DEFAULT_LOW_X2, limitHighX2 = DEFAULT_HIGH_X2;
 // The status only gets BETTER once the reading is this far inside the better band, so a
 // reading sitting on a boundary doesn't flip the status (and send a message) every few seconds.
 constexpr float HYSTERESIS_C  = 0.2f;
@@ -57,7 +63,6 @@ constexpr float TEMP_OFFSET_C = 0.0f;
 // "immediately on change" message react within SENSE_PERIOD_MS.
 constexpr uint32_t SENSE_PERIOD_MS    = 10000;     // read + decide every 10 s
 constexpr uint32_t PUBLISH_PERIOD_MS  = 600000;    // routine reading every 10 min
-constexpr uint32_t MIN_PUBLISH_GAP_MS = 2000;      // never send status-change messages faster
 
 // Network (same values and reasoning as Lab 5)
 constexpr uint16_t MQTT_PORT        = 8883;    // MQTT over TLS
@@ -65,6 +70,8 @@ constexpr uint16_t MQTT_KEEPALIVE_S = 15;      // broker declares us dead after 
 constexpr uint32_t WIFI_RETRY_MS    = 20000;   // call WiFi.begin() again if still down
 constexpr uint32_t BACKOFF_START_MS = 1000;    // first MQTT retry after 1 s ...
 constexpr uint32_t BACKOFF_MAX_MS   = 30000;   // ... doubling up to 30 s
+constexpr uint32_t ACK_RETRY_MS     = 5000;
+constexpr uint16_t QUEUE_CAPACITY  = 384;
 
 // ---------------- Globals ----------------
 struct Credentials {
@@ -78,6 +85,8 @@ Preferences prefs;
 // Same NVS namespace as Lab 5 on purpose: a board provisioned in Lab 5 keeps its credentials,
 // and flashing Lab 5 back for a demo still works.
 constexpr const char* NVS_NAMESPACE = "iot-lab5";   // max 15 characters
+constexpr const char* LIMITS_NAMESPACE = "ts-limits";
+constexpr const char* BOOT_NAMESPACE = "ts-boot";
 
 WiFiClientSecure net;          // TLS socket
 PubSubClient mqtt(net);        // MQTT client running on top of the TLS socket
@@ -85,7 +94,9 @@ PubSubClient mqtt(net);        // MQTT client running on top of the TLS socket
 const String TOPIC_BASE      = String("iot/") + TEAM_ID + "/" + DEVICE_ID;
 const String TOPIC_TELEMETRY = TOPIC_BASE + "/telemetry";
 const String TOPIC_STATUS    = TOPIC_BASE + "/status";
+const String TOPIC_ACK       = TOPIC_BASE + "/ack";
 String clientId;               // "ts-T10-<chip id>", unique per board
+char bootId[17];
 
 Adafruit_BMP280 bmp(&Wire);
 bool bmpOk = false;
@@ -97,9 +108,27 @@ float lastTempC = NAN;         // last reading (after offset), NAN if there is n
 bool simMode = false;          // SIM command (bench build only): the knob stands in for the sensor
 bool publishPending = false;   // status changed, or we just connected: send a reading now
 
+struct Reading {
+  uint32_t seq, uptimeS, queuedMs;
+  char ts[25];                 // empty when NTP has not answered
+  float tempC, lowC, highC;
+  int16_t rssi;
+  TempStatus status;
+  bool sim, buffered;
+};
+Reading queue[QUEUE_CAPACITY];
+uint16_t queueHead = 0, queueCount = 0;
+uint32_t dropped = 0, lastSendMs = 0;
+
+enum class EditField : uint8_t { None, Low, High };
+EditField editField = EditField::None;
+int16_t draftLowX2 = DEFAULT_LOW_X2, draftHighX2 = DEFAULT_HIGH_X2;
+bool potPickedUp = false;
+uint32_t editActivityMs = 0;
+
 uint32_t backoffMs   = BACKOFF_START_MS;
 uint32_t lastMqttTry = 0;
-uint32_t seqNo       = 0;      // message counter: gaps in seq = lost messages
+uint32_t seqNo       = 0;      // per-boot message counter; boot_id + seq is the DB key
 uint32_t pubOk = 0, pubFail = 0, reconnects = 0;
 
 // ============================================================================================
@@ -178,6 +207,50 @@ void runProvisioning() {
 // ============================================================================================
 
 inline float cToF(float c) { return c * 9.0f / 5.0f + 32.0f; }
+inline float halfFToC(int16_t halfF) { return (halfF * 0.5f - 32.0f) * 5.0f / 9.0f; }
+inline float lowLimitC() { return halfFToC(limitLowX2); }
+inline float highLimitC() { return halfFToC(limitHighX2); }
+
+bool validLimits(int16_t low, int16_t high) {
+  return low >= MIN_LIMIT_X2 && high <= MAX_LIMIT_X2 && high - low >= MIN_GAP_X2;
+}
+
+void loadLimits() {
+  if (!prefs.begin(LIMITS_NAMESPACE, true)) return;
+  const uint32_t packed = prefs.getUInt("range", (uint32_t(DEFAULT_HIGH_X2) << 16) | DEFAULT_LOW_X2);
+  prefs.end();
+  const int16_t low = packed & 0xFFFF;
+  const int16_t high = packed >> 16;
+  if (validLimits(low, high)) {
+    limitLowX2 = low;
+    limitHighX2 = high;
+  } else {
+    Serial.println("Invalid saved limits; using 68-80 F defaults");
+  }
+}
+
+bool saveLimits(int16_t low, int16_t high) {
+  if (!validLimits(low, high) || !prefs.begin(LIMITS_NAMESPACE, false)) return false;
+  const uint32_t packed = (uint32_t(uint16_t(high)) << 16) | uint16_t(low);
+  const bool ok = prefs.putUInt("range", packed) == sizeof(uint32_t);
+  prefs.end();
+  if (!ok) return false;
+  limitLowX2 = low;
+  limitHighX2 = high;
+  return true;
+}
+
+void createBootId() {
+  uint32_t bootCount = 0;
+  if (prefs.begin(BOOT_NAMESPACE, false)) {
+    bootCount = prefs.getUInt("count", 0) + 1;
+    if (prefs.putUInt("count", bootCount) != sizeof(uint32_t))
+      Serial.println("WARN boot counter did not persist");
+    prefs.end();
+  } else Serial.println("WARN boot counter unavailable");
+  snprintf(bootId, sizeof bootId, "%08lX%08lX", (unsigned long)bootCount,
+           (unsigned long)esp_random());
+}
 
 const char* statusName(TempStatus s) {
   switch (s) {
@@ -190,8 +263,9 @@ const char* statusName(TempStatus s) {
 
 // Status for a temperature, with no hysteresis.
 TempStatus bandFor(float t) {
-  if (t < LIMIT_LOW_C || t > LIMIT_HIGH_C) return TempStatus::Alarm;
-  if (t < LIMIT_LOW_C + WARN_MARGIN_C || t > LIMIT_HIGH_C - WARN_MARGIN_C) return TempStatus::Warn;
+  if (t < lowLimitC() || t >= highLimitC()) return TempStatus::Alarm;
+  if (t < lowLimitC() + WARN_LOW_MARGIN_C ||
+      t >= highLimitC() - WARN_HIGH_MARGIN_C) return TempStatus::Warn;
   return TempStatus::Ok;
 }
 
@@ -265,24 +339,63 @@ bool formatUtcNow(char* out, size_t len) {
   return strftime(out, len, "%Y-%m-%dT%H:%M:%SZ", &utc) > 0;
 }
 
+void enqueueReading() {
+  if (queueCount == QUEUE_CAPACITY) {
+    queueHead = (queueHead + 1) % QUEUE_CAPACITY;
+    --queueCount;
+    ++dropped;
+    lastSendMs = 0; // The message being retried may have been discarded.
+  }
+  Reading& r = queue[(queueHead + queueCount) % QUEUE_CAPACITY];
+  r.seq = ++seqNo;
+  r.uptimeS = millis() / 1000;
+  r.queuedMs = millis();
+  r.ts[0] = '\0';
+  formatUtcNow(r.ts, sizeof r.ts);
+  r.tempC = lastTempC;
+  r.lowC = lowLimitC();
+  r.highC = highLimitC();
+  r.rssi = WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : -127;
+  r.status = curStatus;
+  r.sim = simMode;
+  r.buffered = !mqtt.connected();
+  ++queueCount;
+  Serial.printf("QUEUED seq %lu, pending %u, dropped %lu\n",
+                (unsigned long)r.seq, queueCount, (unsigned long)dropped);
+}
+
+void onMqttMessage(char* topic, byte* payload, unsigned int len) {
+  if (TOPIC_ACK != topic || len >= 96 || queueCount == 0) return;
+  char body[96];
+  memcpy(body, payload, len);
+  body[len] = '\0';
+  const char* key = strstr(body, "\"boot_id\":\"");
+  const char* seqKey = strstr(body, "\"seq\":");
+  if (!key || !seqKey) return;
+  key += strlen("\"boot_id\":\"");
+  const char* end = strchr(key, '"');
+  if (!end || end - key != 16 || strncmp(key, bootId, 16) != 0) return;
+  const unsigned long ackSeq = strtoul(seqKey + strlen("\"seq\":"), nullptr, 10);
+  if (ackSeq != queue[queueHead].seq) return;
+  Serial.printf("ACK seq %lu\n", ackSeq);
+  queueHead = (queueHead + 1) % QUEUE_CAPACITY;
+  --queueCount;
+  ++pubOk;
+  lastSendMs = 0;
+}
+
 // ============================================================================================
 // MQTT over TLS, from Lab 5
 // ============================================================================================
 
 void configureMqtt() {
-  // !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-  // !! WARNING: setInsecure() = ENCRYPTED, BUT THE BROKER IS NOT VERIFIED.                    !!
-  // !! The TLS link is encrypted, so nobody on the Wi-Fi can read our traffic. But we do NOT  !!
-  // !! check the broker's certificate, so a fake hotspot (or spoofed DNS) could pretend to be !!
-  // !! our broker and collect our MQTT username and password from the CONNECT packet.        !!
-  // !! TODO (Lab 6 Part A): verify the broker's CA with setCACert() before the final demo.    !!
-  // !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-  net.setInsecure();
+  net.setCACert(BROKER_CA_PEM);
 
   mqtt.setServer(creds.mqttHost.c_str(), MQTT_PORT);
+  mqtt.setCallback(onMqttMessage);
   mqtt.setKeepAlive(MQTT_KEEPALIVE_S);
   mqtt.setSocketTimeout(5);
-  mqtt.setBufferSize(512);
+  mqtt.setBufferSize(768);
 }
 
 const char* mqttStateText(int s) {
@@ -322,8 +435,17 @@ bool mqttConnect() {
 
   if (!mqtt.publish(TOPIC_STATUS.c_str(), "online", true)) {
     Serial.println("MQTT: connected, but publishing \"online\" failed");
+    mqtt.publish(TOPIC_STATUS.c_str(), "offline", true);
+    mqtt.disconnect();
     return false;
   }
+  if (!mqtt.subscribe(TOPIC_ACK.c_str(), 1)) {
+    Serial.println("MQTT: ACK subscription failed");
+    mqtt.publish(TOPIC_STATUS.c_str(), "offline", true);
+    mqtt.disconnect();
+    return false;
+  }
+  lastSendMs = 0;
   Serial.println("MQTT: connected, published \"online\" (retained)");
   return true;
 }
@@ -404,6 +526,14 @@ void maintainWiFi() {
 
 void maintainMqtt() {
   if (WiFi.status() != WL_CONNECTED || mqtt.connected()) return;
+  if (time(nullptr) < 1700000000) {
+    static uint32_t lastClockLog = 0;
+    if (lastClockLog == 0 || millis() - lastClockLog >= 10000) {
+      Serial.println("MQTT: waiting for NTP before certificate verification");
+      lastClockLog = millis();
+    }
+    return;
+  }
 
   const uint32_t now = millis();
   if (now - lastMqttTry < backoffMs) return;
@@ -423,52 +553,141 @@ void maintainMqtt() {
   }
 }
 
-// Build one reading and publish it. Returns true if PubSubClient accepted it.
-// Schema from the Progress Report, minus "sig" (ATECC608A signing comes with Lab 6):
-//   {"device_id":"ts-01","seq":1842,"ts":"2026-11-12T18:04:00Z","temp_c":22.40,"status":"ok",
-//    "limits_c":[20.0,25.0],"buffered":false,"sim":false,"rssi":-61,"uptime_s":86400}
-// temp_c is null when there is no reading (status "fault"); ts is null until NTP answers;
-// sim is true while the knob stands in for the sensor, so test data can't pass as real data.
-bool publishTelemetry() {
-  if (!mqtt.connected()) return false;
-
+// Send the oldest snapshot. It remains in RAM until Node-RED confirms its SQLite commit.
+bool sendQueueHead() {
+  if (!mqtt.connected() || queueCount == 0) return false;
+  const Reading& r = queue[queueHead];
   char temp[16] = "null";
-  if (!isnan(lastTempC)) snprintf(temp, sizeof temp, "%.2f", lastTempC);
-
-  char ts[32] = "null", iso[24];
-  if (formatUtcNow(iso, sizeof iso)) snprintf(ts, sizeof ts, "\"%s\"", iso);
-
-  char buf[320];
+  if (!isnan(r.tempC)) snprintf(temp, sizeof temp, "%.2f", r.tempC);
+  char ts[32] = "null";
+  if (r.ts[0]) snprintf(ts, sizeof ts, "\"%s\"", r.ts);
+  char buf[480];
   const int n = snprintf(buf, sizeof buf,
-                         "{\"device_id\":\"%s\",\"seq\":%lu,\"ts\":%s,\"temp_c\":%s,"
-                         "\"status\":\"%s\",\"limits_c\":[%.1f,%.1f],\"buffered\":false,"
-                         "\"sim\":%s,\"rssi\":%d,\"uptime_s\":%lu}",
-                         DEVICE_ID, (unsigned long)(++seqNo), ts, temp,
-                         statusName(curStatus), LIMIT_LOW_C, LIMIT_HIGH_C,
-                         simMode ? "true" : "false", (int)WiFi.RSSI(),
-                         (unsigned long)(millis() / 1000));
+                         "{\"device_id\":\"%s\",\"boot_id\":\"%s\",\"seq\":%lu,"
+                         "\"ts\":%s,\"temp_c\":%s,\"status\":\"%s\","
+                         "\"limits_c\":[%.4f,%.4f],\"buffered\":%s,\"sim\":%s,"
+                         "\"rssi\":%d,\"uptime_s\":%lu,\"dropped\":%lu}",
+                         DEVICE_ID, bootId, (unsigned long)r.seq, ts, temp,
+                         statusName(r.status), r.lowC, r.highC,
+                         (r.buffered || millis() - r.queuedMs > 30000) ? "true" : "false",
+                         r.sim ? "true" : "false",
+                         (int)r.rssi, (unsigned long)r.uptimeS, (unsigned long)dropped);
   if (n < 0 || n >= (int)sizeof buf) {
     Serial.println("ERR telemetry JSON did not fit in buf");
     return false;
   }
-
   const bool ok = mqtt.publish(TOPIC_TELEMETRY.c_str(), buf, false);
-  Serial.print(ok ? "PUB " : "PUB FAILED ");
-  Serial.println(TOPIC_TELEMETRY);
-  Serial.println(buf);
+  if (ok) Serial.printf("PUB seq %lu (waiting for DB ACK)\n", (unsigned long)r.seq);
+  else Serial.printf("PUB FAILED seq %lu\n", (unsigned long)r.seq);
   return ok;
 }
 
-// Routine reading every PUBLISH_PERIOD_MS; status changes and reconnects right away.
-void maybePublish() {
-  static uint32_t lastPub = 0;   // last attempt
-  if (!mqtt.connected()) return;
-  const uint32_t since = millis() - lastPub;
-  const bool routine = since >= PUBLISH_PERIOD_MS;
-  const bool urgent  = publishPending && since >= MIN_PUBLISH_GAP_MS;
-  if (!routine && !urgent) return;
-  lastPub = millis();
-  if (publishTelemetry()) { pubOk++; publishPending = false; } else pubFail++;
+void maybeEnqueue() {
+  static uint32_t lastRoutine = millis();
+  if (simMode && editField != EditField::None) return;
+  const bool routine = millis() - lastRoutine >= PUBLISH_PERIOD_MS;
+  if (!routine && !publishPending) return;
+  if (routine) lastRoutine = millis();
+  publishPending = false;
+  enqueueReading();
+}
+
+void maybeSendQueue() {
+  if (!mqtt.connected() || queueCount == 0) return;
+  if (lastSendMs != 0 && millis() - lastSendMs < ACK_RETRY_MS) return;
+  lastSendMs = millis();
+  if (!sendQueueHead()) ++pubFail;
+}
+
+void finishEdit(bool save) {
+  if (save) {
+    if (!saveLimits(draftLowX2, draftHighX2)) {
+      Serial.println("ERR could not save temperature limits");
+      return;
+    }
+    Serial.printf("Limits saved: %.1f-%.1f F\n", limitLowX2 * 0.5f, limitHighX2 * 0.5f);
+  } else Serial.println("Limit edit cancelled");
+  editField = EditField::None;
+  potPickedUp = false;
+  if (save) {
+    senseAndDecide();
+    publishPending = true; // Save must be visible even if the status stayed the same.
+  }
+#ifdef TS_BENCH_SIM
+  else if (simMode) senseAndDecide();
+#endif
+}
+
+void startEdit() {
+  draftLowX2 = limitLowX2;
+  draftHighX2 = limitHighX2;
+  editField = EditField::Low;
+  potPickedUp = false;
+  editActivityMs = millis();
+  Serial.println("Set limits: button 1 switches low/high, button 2 saves, hold button 2 cancels");
+}
+
+void onButton(uint8_t index, bool held) {
+  if (index == 0) {
+    if (held && editField == EditField::None) startEdit();
+    else if (!held && editField != EditField::None) {
+      editField = editField == EditField::Low ? EditField::High : EditField::Low;
+      potPickedUp = false;
+      editActivityMs = millis();
+    }
+  } else if (editField != EditField::None) {
+    if (held) finishEdit(false);
+    else finishEdit(true);
+  }
+}
+
+void pollButtons() {
+  struct Button {
+    bool raw = false, stable = false, longHandled = false;
+    uint32_t changedMs = 0, pressedMs = 0;
+  };
+  static Button buttons[2];
+  const uint8_t pins[2] = {IoTPins::BUTTON_1, IoTPins::BUTTON_2};
+  const uint32_t now = millis();
+  for (uint8_t i = 0; i < 2; ++i) {
+    Button& b = buttons[i];
+    const bool raw = digitalRead(pins[i]) == LOW;
+    if (raw != b.raw) { b.raw = raw; b.changedMs = now; }
+    if (raw != b.stable && now - b.changedMs >= 30) {
+      b.stable = raw;
+      if (raw) { b.pressedMs = now; b.longHandled = false; }
+      else if (!b.longHandled) onButton(i, false);
+    }
+    if (b.stable && !b.longHandled && now - b.pressedMs >= 800) {
+      b.longHandled = true;
+      onButton(i, true);
+    }
+  }
+}
+
+void pollPot() {
+  if (editField == EditField::None) return;
+  static int16_t previous = -1;
+  uint32_t sum = 0;
+  for (uint8_t i = 0; i < 8; ++i) sum += analogRead(IoTPins::POT_ADC);
+  const int16_t position = MIN_LIMIT_X2 + (sum * (MAX_LIMIT_X2 - MIN_LIMIT_X2) + 16380) / 32760;
+  const int16_t current = editField == EditField::Low ? draftLowX2 : draftHighX2;
+  if (previous < 0 || abs(position - previous) >= 2) {
+    previous = position;
+    editActivityMs = millis();
+  }
+  if (!potPickedUp && abs(position - current) <= 1) {
+    potPickedUp = true;
+    editActivityMs = millis();
+  }
+  if (millis() - editActivityMs >= 30000) { finishEdit(false); return; }
+  if (!potPickedUp) return;
+  if (editField == EditField::Low && position <= draftHighX2 - MIN_GAP_X2)
+    draftLowX2 = position;
+  else if (editField == EditField::High && position >= draftLowX2 + MIN_GAP_X2)
+    draftHighX2 = position;
+  if ((editField == EditField::Low ? draftLowX2 : draftHighX2) != current)
+    editActivityMs = millis();
 }
 
 // ============================================================================================
@@ -478,6 +697,20 @@ void maybePublish() {
 void drawScreen() {
   auto& d = iotDisplay();
   d.clearDisplay();
+
+  if (editField != EditField::None) {
+    d.setTextSize(1);
+    d.setCursor(0, 0); d.print("SET LIMITS (F)");
+    d.setTextSize(2);
+    d.setCursor(0, 16); d.print(editField == EditField::Low ? ">" : " ");
+    d.print("Low "); d.print(draftLowX2 * 0.5f, 1);
+    d.setCursor(0, 36); d.print(editField == EditField::High ? ">" : " ");
+    d.print("High "); d.print(draftHighX2 * 0.5f, 1);
+    d.setTextSize(1);
+    d.setCursor(0, 56); d.print(potPickedUp ? "B1 next B2 save" : "Turn knob to value");
+    d.display();
+    return;
+  }
 
   d.setTextSize(1);
   d.setCursor(0, 0);
@@ -507,7 +740,7 @@ void drawScreen() {
   d.setCursor(0, 56);
   if (WiFi.status() != WL_CONNECTED) d.print("WiFi down");
   else if (!mqtt.connected())        d.print("Cloud: retrying");
-  else { d.print("Cloud ok  sent "); d.print((unsigned long)pubOk); }
+  else { d.print("Cloud ok ack "); d.print((unsigned long)pubOk); }
 
   d.display();
 }
@@ -531,12 +764,15 @@ void printStatus() {
   Serial.print("  client id "); Serial.println(clientId);
   Serial.printf("  temperature: %.1f F (%.2f C)  status: %s%s\n", cToF(lastTempC), lastTempC,
                 statusName(curStatus), simMode ? "  (SIM: knob, not the sensor)" : "");
-  Serial.printf("  limits: %.1f-%.1f F, warn within %.1f F, offset %.2f C\n",
-                cToF(LIMIT_LOW_C), cToF(LIMIT_HIGH_C), WARN_MARGIN_C * 9.0f / 5.0f, TEMP_OFFSET_C);
+  Serial.printf("  limits: %.1f-%.1f F, warn below %.1f F or at/above %.1f F, offset %.2f C\n",
+                limitLowX2 * 0.5f, limitHighX2 * 0.5f,
+                cToF(lowLimitC() + WARN_LOW_MARGIN_C),
+                cToF(highLimitC() - WARN_HIGH_MARGIN_C), TEMP_OFFSET_C);
   printCredentials();
   Serial.print("  Wi-Fi: "); Serial.println(WiFi.status() == WL_CONNECTED ? "connected" : "down");
   Serial.print("  MQTT : "); Serial.println(mqttStateText(mqtt.state()));
   Serial.print("  published ok/failed: "); Serial.print(pubOk); Serial.print("/"); Serial.print(pubFail);
+  Serial.print("  queue/dropped: "); Serial.print(queueCount); Serial.print("/"); Serial.println(dropped);
   Serial.print("  reconnects: "); Serial.println(reconnects);
   Serial.printf("  sense every %lu s, publish every %lu s and on status change\n",
                 (unsigned long)(SENSE_PERIOD_MS / 1000), (unsigned long)(PUBLISH_PERIOD_MS / 1000));
@@ -558,8 +794,7 @@ void handleCommand(String line) {
   if (line == "HELP")   { printHelp(); return; }
   if (line == "STATUS") { printStatus(); return; }
   if (line == "PUB") {
-    if (!mqtt.connected()) { Serial.println("ERR not connected to the broker"); return; }
-    if (publishTelemetry()) pubOk++; else pubFail++;
+    enqueueReading();
     return;
   }
 #ifdef TS_BENCH_SIM
@@ -592,10 +827,13 @@ void pollConsole() {
 
 void setup() {
   iotStartSerial("TemperaSure (Team 10 project)");
+  loadLimits();
   iotInitI2C();
   iotInitSPI();
   iotInitDisplay();
   pinMode(IoTPins::POT_ADC, INPUT);
+  pinMode(IoTPins::BUTTON_1, INPUT_PULLUP);
+  pinMode(IoTPins::BUTTON_2, INPUT_PULLUP);
   pinMode(IoTPins::LED_1, OUTPUT);
   pinMode(IoTPins::LED_2, OUTPUT);
   pinMode(IoTPins::LED_3, OUTPUT);
@@ -609,6 +847,7 @@ void setup() {
   char idbuf[32];
   snprintf(idbuf, sizeof idbuf, "ts-%s-%08lX", TEAM_ID, (unsigned long)(chip & 0xFFFFFFFF));
   clientId = idbuf;
+  createBootId();
 
   // First reading before anything network-related, so the LEDs show the status right away.
   senseAndDecide();
@@ -638,15 +877,19 @@ void setup() {
 
 void loop() {
   pollConsole();
+  pollButtons();
+  pollPot();
   maintainWiFi();
   maintainMqtt();
   mqtt.loop();   // EVERY pass: sends keepalive pings, reads incoming packets
 
   static uint32_t lastSense = millis();
   // In SIM mode check every second, so turning the knob shows up at once on the bench.
-  if (iotEvery(simMode ? 1000 : SENSE_PERIOD_MS, lastSense)) senseAndDecide();
+  if (!(simMode && editField != EditField::None) &&
+      iotEvery(simMode ? 1000 : SENSE_PERIOD_MS, lastSense)) senseAndDecide();
   driveBuzzer(curStatus);
-  maybePublish();
+  maybeEnqueue();
+  maybeSendQueue();
 
   static uint32_t lastDraw = 0;
   if (iotEvery(1000, lastDraw)) drawScreen();

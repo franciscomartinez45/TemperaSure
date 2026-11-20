@@ -1,6 +1,7 @@
 # Build output and editor state
 .pio/
 .vscode/
+__pycache__/
 
 # Secrets never go in Git. Lab 5 keeps credentials in the board's NVS flash,
 # so there should be nothing secret in this folder. These lines are a safety net.
@@ -8,6 +9,7 @@ secrets.h
 include/secrets.h
 *.env
 .env*
+.admin-password
 
 # Node-RED: credentials live in flows_cred.json in your Node-RED user folder (~/.node-red).
 # Exported flows (flows.json) do not contain passwords, but never commit these:
