@@ -1,0 +1,24 @@
+services:
+  nodered:
+    build: ./nodered
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:1880:1880"
+    environment:
+      TZ: America/Los_Angeles
+      NODE_RED_ADMIN_HASH: ${NODE_RED_ADMIN_HASH:?Set a bcrypt admin hash in .env}
+      ALERT_RECIPIENTS: ${ALERT_RECIPIENTS:-}
+    volumes:
+      - node_red_data:/data
+      - ./nodered/secure-settings.js:/opt/temperasure/secure-settings.js:ro
+    entrypoint:
+      - node
+      - /usr/src/node-red/node_modules/node-red/red.js
+      - --userDir
+      - /data
+      - --settings
+      - /opt/temperasure/secure-settings.js
+
+volumes:
+  node_red_data:
+    external: true

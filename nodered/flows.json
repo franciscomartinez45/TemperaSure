@@ -160,7 +160,7 @@
     "type": "comment",
     "z": "7e5a0c1d2e3b0001",
     "name": "Before you deploy: read the steps (double-click me)",
-    "info": "1. Same Node-RED as Lab 5? Import this file; Node-RED lists 4 nodes that already exist\n   (EMQX broker, TLS, dashboard base, theme). Leave them unticked and click\n   'Import selected'. This tab then uses the broker you already set up.\n2. Fresh Node-RED: double-click an MQTT-in node, click the pencil next to 'EMQX Serverless'.\n   Connection tab: Server = your EMQX deployment address, Port 8883, 'Use TLS' ticked.\n   Security tab: your EMQX username and password.\n3. Deploy. Open http://localhost:1880/dashboard/temperasure",
+    "info": "Import this flow after installing the SQLite, email, and Dashboard packages. On the existing Lab 5 Node-RED instance, leave the four shared broker/TLS/dashboard config nodes unticked when importing. Keep the new SQLite config node selected. Set the EMQX broker host and credentials if importing into a fresh instance. Deploy, then configure the Gmail alerts node credentials. See README.md for Docker Compose, admin login, recipient environment variable.",
     "x": 210,
     "y": 40,
     "wires": []
@@ -183,7 +183,7 @@
     "wires": [
       [
         "7e5a0c1d2e3b0103",
-        "7e5a0c1d2e3b0105"
+        "9fcba69e4e10ae86"
       ]
     ]
   },
@@ -208,8 +208,8 @@
     "id": "7e5a0c1d2e3b0104",
     "type": "comment",
     "z": "7e5a0c1d2e3b0001",
-    "name": "reading -> widgets + alerts",
-    "info": "'split reading' turns one JSON reading into one value per widget:\n  out 1 temp in °F      -> Temperature gauge + chart (nothing if temp_c is null)\n  out 2 status + limits -> 'Box status' text\n  out 3 seq/ts/rssi     -> 'Last reading' text (also counts gaps in seq = lost messages)\n  out 4 alert           -> notification, only when the status CHANGES to alarm or fault",
+    "name": "SQLite commit -> ACK, widgets and history",
+    "info": "Telemetry is validated and deduplicated by device_id, boot_id and seq. A prepared SQLite insert runs before the ACK topic is published. Saved readings feed the live gauge and status text; the chart and event list reload from SQLite. New live alarm/fault transitions go to the notification and Gmail nodes. Buffered or simulated readings never send a current emergency email.",
     "x": 180,
     "y": 80,
     "wires": []
@@ -219,7 +219,7 @@
     "type": "function",
     "z": "7e5a0c1d2e3b0001",
     "name": "split reading",
-    "func": "// One TemperaSure reading -> one value per dashboard widget.\n// msg.payload = {\"device_id\":\"ts-01\",\"seq\":12,\"ts\":\"2026-11-16T18:04:00Z\",\"temp_c\":22.40,\"status\":\"ok\",\n//                \"limits_c\":[20.0,25.0],\"buffered\":false,\"sim\":false,\"rssi\":-61,\"uptime_s\":420}\nconst d = msg.payload;\nif (typeof d !== 'object' || d === null) return null;\n\n// Lost-message check: seq should go up by exactly 1. A smaller seq means the device rebooted.\nconst lastSeq = context.get('lastSeq');\nlet lost = context.get('lost') || 0;\nif (typeof lastSeq === 'number' && d.seq > lastSeq + 1) lost += d.seq - lastSeq - 1;\ncontext.set('lastSeq', d.seq);\ncontext.set('lost', lost);\n\n// The device sends Celsius (sensor units, Progress Report schema); people see Fahrenheit.\nconst toF = (c) => Math.round((c * 9 / 5 + 32) * 10) / 10;\nconst sim = d.sim ? ' (SIM: knob, not the sensor)' : '';\nconst limits = Array.isArray(d.limits_c) ? `${toF(d.limits_c[0])}-${toF(d.limits_c[1])} °F` : '?';\nconst words = {\n    ok: 'OK',\n    warn: 'WARNING: near a limit',\n    alarm: 'ALARM: outside the limits',\n    fault: 'FAULT: no sensor reading',\n};\nconst when = d.ts ? new Date(d.ts).toLocaleString() : 'device clock not set';\n\n// temp_c is null when there is no reading (status \"fault\"): send nothing to the gauge and chart.\nconst temp   = typeof d.temp_c === 'number' ? { topic: 'Temperature (°F)', payload: toF(d.temp_c) } : null;\nconst status = { payload: `${words[d.status] || d.status} | limits ${limits}${sim}` };\nconst info   = { payload: `seq ${d.seq} | ${when} | RSSI ${d.rssi} dBm | up ${d.uptime_s} s | lost ${lost}` };\n\n// Alert only when the status CHANGES to alarm or fault, not on every reading.\nconst prev = context.get('status');\ncontext.set('status', d.status);\nlet alert = null;\nif ((d.status === 'alarm' || d.status === 'fault') && prev !== d.status) {\n    const t = typeof d.temp_c === 'number' ? `${toF(d.temp_c).toFixed(1)} °F` : 'no reading';\n    alert = { payload: `ALERT: box ${d.device_id} ${d.status.toUpperCase()} (${t}, limits ${limits}) at ${when}${sim}` };\n}\n\nreturn [temp, status, info, alert];\n",
+    "func": "// One TemperaSure reading -> one value per dashboard widget.\n// msg.payload = {\"device_id\":\"ts-01\",\"seq\":12,\"ts\":\"2026-11-16T18:04:00Z\",\"temp_c\":22.40,\"status\":\"ok\",\n//                \"limits_c\":[20.0,26.6667],\"buffered\":false,\"sim\":false,\"rssi\":-61,\"uptime_s\":420}\nconst d = msg.reading;\nif (typeof d !== 'object' || d === null) return null;\n\n// Lost-message check: seq should go up by exactly 1. A smaller seq means the device rebooted.\nconst lastSeq = context.get('lastSeq');\nlet lost = context.get('lost') || 0;\nif (typeof lastSeq === 'number' && d.seq > lastSeq + 1) lost += d.seq - lastSeq - 1;\ncontext.set('lastSeq', d.seq);\ncontext.set('lost', lost);\n\n// The device sends Celsius (sensor units, Progress Report schema); people see Fahrenheit.\nconst toF = (c) => Math.round((c * 9 / 5 + 32) * 10) / 10;\nconst sim = d.sim ? ' (SIM: knob, not the sensor)' : '';\nconst limits = Array.isArray(d.limits_c) ? `${toF(d.limits_c[0])}-${toF(d.limits_c[1])} °F` : '?';\nconst words = {\n    ok: 'OK',\n    warn: 'WARNING: near a limit',\n    alarm: 'ALARM: outside the limits',\n    fault: 'FAULT: no sensor reading',\n};\nconst when = d.ts ? new Date(d.ts).toLocaleString() : 'device clock not set';\n\n// temp_c is null when there is no reading (status \"fault\"): send nothing to the gauge and chart.\nconst temp   = typeof d.temp_c === 'number' ? { topic: 'Temperature (°F)', payload: toF(d.temp_c) } : null;\nif (temp && Array.isArray(d.limits_c)) {\n    const lo = toF(d.limits_c[0]), hi = toF(d.limits_c[1]);\n    temp.ui_update = { min: 60, max: 90, segments: [\n        {from: 60, color: '#f44336'}, {from: lo, color: '#ff9800'},\n        {from: Math.round((lo + 1.8) * 10) / 10, color: '#4caf50'},\n        {from: Math.round((hi - 1) * 10) / 10, color: '#ff9800'},\n        {from: hi, color: '#f44336'}\n    ] };\n}\nconst status = { payload: `${words[d.status] || d.status} | limits ${limits}${sim}` };\nconst info   = { payload: `seq ${d.seq} | ${when} | RSSI ${d.rssi} dBm | up ${d.uptime_s} s | lost ${lost} | device dropped ${d.dropped || 0}` };\n\nreturn [temp, status, info, null];\n",
     "outputs": 4,
     "timeout": 0,
     "noerr": 0,
@@ -236,8 +236,7 @@
     "y": 180,
     "wires": [
       [
-        "7e5a0c1d2e3b0106",
-        "7e5a0c1d2e3b0109"
+        "7e5a0c1d2e3b0106"
       ],
       [
         "7e5a0c1d2e3b0107"
@@ -245,10 +244,7 @@
       [
         "7e5a0c1d2e3b0108"
       ],
-      [
-        "7e5a0c1d2e3b010d",
-        "7e5a0c1d2e3b010e"
-      ]
+      []
     ]
   },
   {
@@ -283,11 +279,11 @@
         "color": "#4caf50"
       },
       {
-        "from": "75.2",
+        "from": "79",
         "color": "#ff9800"
       },
       {
-        "from": "77",
+        "from": "80",
         "color": "#f44336"
       }
     ],
@@ -354,37 +350,68 @@
     "wires": []
   },
   {
+    "id": "8c0aa7b4c2e06101",
+    "type": "ui-dropdown",
+    "z": "7e5a0c1d2e3b0001",
+    "group": "7e5a0c1d2e3b0014",
+    "name": "History range",
+    "label": "Show history",
+    "tooltip": "Select the temperature chart time span",
+    "order": 1,
+    "width": 6,
+    "height": 1,
+    "passthru": false,
+    "multiple": false,
+    "chips": false,
+    "clearable": false,
+    "options": [
+      {"label": "Last 24 hours", "value": "24h", "type": "str"},
+      {"label": "Last 72 hours", "value": "72h", "type": "str"},
+      {"label": "Last 7 days", "value": "7d", "type": "str"},
+      {"label": "All saved data", "value": "all", "type": "str"}
+    ],
+    "payload": "24h",
+    "topic": "history-range",
+    "topicType": "str",
+    "className": "",
+    "typeIsComboBox": false,
+    "msgTrigger": "onChange",
+    "x": 1050,
+    "y": 260,
+    "wires": [["39eccacdf6c6005d"]]
+  },
+  {
     "id": "7e5a0c1d2e3b0109",
     "type": "ui-chart",
     "z": "7e5a0c1d2e3b0001",
     "group": "7e5a0c1d2e3b0014",
     "name": "Temperature chart",
-    "label": "Temperature (°F), last hour",
-    "order": 1,
+    "label": "Temperature (°F)",
+    "order": 2,
     "chartType": "line",
     "category": "topic",
     "categoryType": "msg",
     "xAxisLabel": "",
-    "xAxisProperty": "",
-    "xAxisPropertyType": "timestamp",
+    "xAxisProperty": "ts_ms",
+    "xAxisPropertyType": "property",
     "xAxisType": "time",
     "xAxisFormat": "",
     "xAxisFormatType": "auto",
     "xmin": "",
     "xmax": "",
     "yAxisLabel": "",
-    "yAxisProperty": "payload",
-    "yAxisPropertyType": "msg",
+    "yAxisProperty": "temp_f",
+    "yAxisPropertyType": "property",
     "ymin": "",
     "ymax": "",
     "bins": 10,
-    "action": "append",
+    "action": "replace",
     "stackSeries": false,
     "pointShape": "circle",
     "pointRadius": 3,
     "showLegend": false,
-    "removeOlder": 1,
-    "removeOlderUnit": "3600",
+    "removeOlder": 0,
+    "removeOlderUnit": "86400",
     "removeOlderPoints": "",
     "colors": [
       "#0064a4",
@@ -433,7 +460,7 @@
     "wires": [
       [
         "7e5a0c1d2e3b010b",
-        "7e5a0c1d2e3b010c"
+        "0860f52cdd0d8e81"
       ]
     ]
   },
@@ -460,27 +487,6 @@
     "x": 400,
     "y": 300,
     "wires": []
-  },
-  {
-    "id": "7e5a0c1d2e3b010c",
-    "type": "function",
-    "z": "7e5a0c1d2e3b0001",
-    "name": "offline detector",
-    "func": "// Fire an alert only when the device status CHANGES to \"offline\".\n// msg.payload is \"online\" (published by the device) or \"offline\" (its Last Will, sent by the\n// broker, or a clean goOfflineCleanly()). Both are retained.\nconst state = String(msg.payload).trim();\nconst prev = context.get('state');      // undefined right after a Deploy / restart\ncontext.set('state', state);\n\nif (state === 'offline' && prev !== 'offline') {\n    // prev === undefined: Node-RED just connected and got the retained \"offline\",\n    // so the device is already offline. That is worth an alert too.\n    const when = new Date().toLocaleString();\n    const note = msg.retain ? ' (retained: it was already offline when the dashboard connected)' : '';\n    return { payload: `ALERT: box ts-01 offline at ${when}${note}` };\n}\nreturn null;   // same state again, or back online: no alert\n",
-    "outputs": 1,
-    "timeout": 0,
-    "noerr": 0,
-    "initialize": "",
-    "finalize": "",
-    "libs": [],
-    "x": 400,
-    "y": 360,
-    "wires": [
-      [
-        "7e5a0c1d2e3b010d",
-        "7e5a0c1d2e3b010e"
-      ]
-    ]
   },
   {
     "id": "7e5a0c1d2e3b010d",
@@ -527,10 +533,643 @@
     "id": "7e5a0c1d2e3b010f",
     "type": "comment",
     "z": "7e5a0c1d2e3b0001",
-    "name": "Optional: email alert",
-    "info": "Install node-red-node-email (Menu > Manage palette), add an 'e-mail' output node, and wire it after 'offline detector' and output 4 of 'split reading'. Use an app password, never your UCI password. Not required for the rubric.",
+    "name": "Email setup: set Gmail account and app password in node credentials; ALERT_RECIPIENTS in Compose .env",
+    "info": "Open the Gmail alerts node and enter the dedicated Gmail address and app password in Node-RED credentials. Set ALERT_RECIPIENTS in the Compose .env file. The message subject is msg.topic and body is msg.payload. Do not put passwords in Git.",
     "x": 400,
     "y": 440,
     "wires": []
+  },
+  {
+    "id": "6838c7b04898a9d7",
+    "type": "sqlitedb",
+    "db": "/data/temperasure.sqlite",
+    "mode": "RWC"
+  },
+  {
+    "id": "4231bb1bb2d9b9c5",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Initialize SQLite schema",
+    "func": "msg.topic = \"CREATE TABLE IF NOT EXISTS readings (\\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\\n  device_id TEXT NOT NULL,\\n  boot_id TEXT NOT NULL,\\n  seq INTEGER NOT NULL,\\n  sample_ts TEXT,\\n  received_ts TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\\n  temp_c REAL,\\n  status TEXT NOT NULL,\\n  low_c REAL NOT NULL,\\n  high_c REAL NOT NULL,\\n  buffered INTEGER NOT NULL,\\n  sim INTEGER NOT NULL,\\n  rssi INTEGER,\\n  uptime_s INTEGER,\\n  dropped INTEGER NOT NULL DEFAULT 0,\\n  UNIQUE(device_id, boot_id, seq)\\n);\\nCREATE INDEX IF NOT EXISTS readings_time ON readings(device_id, sample_ts);\\n\\nCREATE TABLE IF NOT EXISTS alarm_events (\\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\\n  device_id TEXT NOT NULL,\\n  kind TEXT NOT NULL CHECK(kind IN ('alarm','fault','offline')),\\n  start_ts TEXT NOT NULL,\\n  end_ts TEXT,\\n  peak_temp_c REAL,\\n  duration_s INTEGER,\\n  start_boot_id TEXT,\\n  start_seq INTEGER,\\n  UNIQUE(device_id, kind, start_boot_id, start_seq)\\n);\\nCREATE INDEX IF NOT EXISTS alarm_events_active ON alarm_events(device_id, kind, end_ts);\\n\\nCREATE TABLE IF NOT EXISTS connection_state (\\n  device_id TEXT PRIMARY KEY,\\n  state TEXT NOT NULL,\\n  changed_ts TEXT NOT NULL\\n);\\n\\nCREATE TRIGGER IF NOT EXISTS reading_alarm_history AFTER INSERT ON readings\\nWHEN NEW.sim = 0\\nBEGIN\\n  UPDATE alarm_events\\n     SET end_ts = COALESCE(NEW.sample_ts, NEW.received_ts),\\n         duration_s = MAX(0, ROUND((julianday(COALESCE(NEW.sample_ts, NEW.received_ts)) - julianday(start_ts)) * 86400))\\n   WHERE device_id = NEW.device_id AND kind IN ('alarm','fault')\\n     AND end_ts IS NULL AND kind <> NEW.status;\\n\\n  INSERT INTO alarm_events(device_id,kind,start_ts,peak_temp_c,start_boot_id,start_seq)\\n  SELECT NEW.device_id, NEW.status, COALESCE(NEW.sample_ts, NEW.received_ts),\\n         NEW.temp_c, NEW.boot_id, NEW.seq\\n   WHERE NEW.status IN ('alarm','fault')\\n     AND NOT EXISTS (\\n       SELECT 1 FROM alarm_events\\n        WHERE device_id=NEW.device_id AND kind=NEW.status AND end_ts IS NULL\\n     );\\n\\n  UPDATE alarm_events\\n     SET peak_temp_c = CASE\\n           WHEN NEW.temp_c IS NULL THEN peak_temp_c\\n           WHEN peak_temp_c IS NULL OR NEW.temp_c > peak_temp_c THEN NEW.temp_c\\n           ELSE peak_temp_c END\\n   WHERE device_id=NEW.device_id AND kind=NEW.status\\n     AND kind IN ('alarm','fault') AND end_ts IS NULL;\\nEND;\\n\"; return msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 350,
+    "y": 520,
+    "wires": [
+      [
+        "9a0ab69f17998081"
+      ]
+    ]
+  },
+  {
+    "id": "9a0ab69f17998081",
+    "type": "sqlite",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Create tables and triggers",
+    "mydb": "6838c7b04898a9d7",
+    "sqlquery": "batch",
+    "sql": "",
+    "x": 580,
+    "y": 520,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "7df56d71198310b4",
+    "type": "inject",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Initialize database on deploy",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": true,
+    "onceDelay": 0.1,
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 130,
+    "y": 520,
+    "wires": [
+      [
+        "4231bb1bb2d9b9c5"
+      ]
+    ]
+  },
+  {
+    "id": "9fcba69e4e10ae86",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Validate telemetry",
+    "func": "\nconst d = msg.payload;\nif (!d || typeof d !== 'object' || d.device_id !== 'ts-01' ||\n    !/^[0-9A-Fa-f]{16}$/.test(d.boot_id || '') || !Number.isInteger(d.seq) || d.seq < 1 ||\n    !['ok','warn','alarm','fault'].includes(d.status) ||\n    !Array.isArray(d.limits_c) || d.limits_c.length !== 2 ||\n    !d.limits_c.every(Number.isFinite) ||\n    !(d.temp_c === null || Number.isFinite(d.temp_c))) return null;\nmsg.reading = d;\nmsg.params = {$device:d.device_id, $boot:d.boot_id, $seq:d.seq};\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 370,
+    "y": 80,
+    "wires": [
+      [
+        "56c578982cea82c5"
+      ]
+    ]
+  },
+  {
+    "id": "56c578982cea82c5",
+    "type": "sqlite",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Check reading already saved",
+    "mydb": "6838c7b04898a9d7",
+    "sqlquery": "prepared",
+    "sql": "SELECT EXISTS(SELECT 1 FROM readings WHERE device_id=$device AND boot_id=$boot AND seq=$seq) AS existing, (SELECT status FROM readings WHERE device_id=$device AND sim=0 ORDER BY id DESC LIMIT 1) AS previous_status",
+    "x": 600,
+    "y": 80,
+    "wires": [
+      [
+        "9e9900465313b1c9"
+      ]
+    ]
+  },
+  {
+    "id": "9e9900465313b1c9",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Route new or duplicate reading",
+    "func": "\nconst row = msg.payload && msg.payload[0];\nif (!row) { node.error('SQLite precheck returned no row', msg); return null; }\nif (row.existing) return [null, msg];\nmsg.previousStatus = row.previous_status;\nconst d = msg.reading;\nmsg.params = {\n  $device:d.device_id, $boot:d.boot_id, $seq:d.seq, $ts:d.ts || null,\n  $temp:d.temp_c, $status:d.status, $low:d.limits_c[0], $high:d.limits_c[1],\n  $buffered:d.buffered ? 1 : 0, $sim:d.sim ? 1 : 0,\n  $rssi:Number.isFinite(d.rssi) ? d.rssi : null,\n  $uptime:Number.isFinite(d.uptime_s) ? d.uptime_s : null,\n  $dropped:Number.isFinite(d.dropped) ? d.dropped : 0\n};\nreturn [msg, null];\n",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 850,
+    "y": 80,
+    "wires": [
+      [
+        "d07a03db431da174"
+      ],
+      [
+        "731df8a5a7747465"
+      ]
+    ]
+  },
+  {
+    "id": "d07a03db431da174",
+    "type": "sqlite",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Save reading prepared",
+    "mydb": "6838c7b04898a9d7",
+    "sqlquery": "prepared",
+    "sql": "INSERT OR IGNORE INTO readings(device_id,boot_id,seq,sample_ts,temp_c,status,low_c,high_c,buffered,sim,rssi,uptime_s,dropped) VALUES($device,$boot,$seq,$ts,$temp,$status,$low,$high,$buffered,$sim,$rssi,$uptime,$dropped)",
+    "x": 1050,
+    "y": 60,
+    "wires": [
+      [
+        "19d32ea1ce3dc03a"
+      ]
+    ]
+  },
+  {
+    "id": "731df8a5a7747465",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "ACK committed reading",
+    "func": "\nconst d = msg.reading;\nreturn {topic:'iot/T10/ts-01/ack',payload:JSON.stringify({boot_id:d.boot_id,seq:d.seq}),qos:'0',retain:false};\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1260,
+    "y": 60,
+    "wires": [
+      [
+        "df4acd3634fe3bd3"
+      ]
+    ]
+  },
+  {
+    "id": "df4acd3634fe3bd3",
+    "type": "mqtt out",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "SQLite commit ACK",
+    "topic": "iot/T10/ts-01/ack",
+    "qos": "0",
+    "retain": "false",
+    "respTopic": "",
+    "contentType": "",
+    "userProps": "",
+    "correl": "",
+    "expiry": "",
+    "broker": "a5f0c1d2e3b40020",
+    "x": 1470,
+    "y": 60,
+    "wires": []
+  },
+  {
+    "id": "6d84a3d48191955e",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Email on live alarm transition",
+    "func": "\nconst d=msg.reading, prev=msg.previousStatus;\nif (d.buffered || d.sim || prev === d.status) return null;\nconst out=[];\nconst when=d.ts || new Date().toISOString();\nconst t=typeof d.temp_c === 'number' ? (d.temp_c*9/5+32).toFixed(1)+' F' : 'no reading';\nif (prev === 'alarm' || prev === 'fault')\n  out.push({topic:'TemperaSure '+prev.toUpperCase()+' recovery',payload:'Box '+d.device_id+' left '+prev+' at '+when+'; current state '+d.status+' ('+t+').'});\nif (d.status === 'alarm' || d.status === 'fault')\n  out.push({topic:'TemperaSure '+d.status.toUpperCase(),payload:'Box '+d.device_id+' entered '+d.status+' at '+when+' ('+t+'). Limits '+(d.limits_c[0]*9/5+32).toFixed(1)+'-'+(d.limits_c[1]*9/5+32).toFixed(1)+' F.'});\nreturn out.length ? [out] : null;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1280,
+    "y": 180,
+    "wires": [
+      [
+        "7e5a0c1d2e3b010d",
+        "4e0e1a9795099c3d"
+      ]
+    ]
+  },
+  {
+    "id": "4e0e1a9795099c3d",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Send only if recipient configured",
+    "func": "\nconst to=env.get('ALERT_RECIPIENTS');\nif (!to) return null;\nmsg.to=to;\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1480,
+    "y": 220,
+    "wires": [
+      [
+        "b2e180836822c6fd"
+      ]
+    ]
+  },
+  {
+    "id": "b2e180836822c6fd",
+    "type": "e-mail",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Gmail alerts",
+    "to": "",
+    "from": "",
+    "server": "smtp.gmail.com",
+    "port": "465",
+    "secure": true,
+    "tls": true,
+    "authtype": "BASIC",
+    "x": 1690,
+    "y": 220,
+    "wires": []
+  },
+  {
+    "id": "39eccacdf6c6005d",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Refresh saved history",
+    "func": "// Keep the selected window when a new reading triggers a refresh.\nconst windows = {'24h': 24, '72h': 72, '7d': 168, 'all': null};\nif (msg.topic === 'history-range') {\n    const selected = String(msg.payload);\n    if (!Object.prototype.hasOwnProperty.call(windows, selected)) return null;\n    flow.set('historyRange', selected);\n}\nconst selected = flow.get('historyRange') || '24h';\nconst hours = windows[selected];\nconst since = hours === null ? null : new Date(Date.now() - hours * 3600000).toISOString();\nreturn [{params: {$since: since}, historyRange: selected}, {params: {}}];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1270,
+    "y": 300,
+    "wires": [
+      [
+        "cdc7ee8566e267db"
+      ],
+      [
+        "19455455732c0d23"
+      ]
+    ]
+  },
+  {
+    "id": "cdc7ee8566e267db",
+    "type": "sqlite",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Read selected temperature history",
+    "mydb": "6838c7b04898a9d7",
+    "sqlquery": "prepared",
+    "sql": "SELECT CAST(strftime('%s',COALESCE(sample_ts,received_ts)) AS INTEGER)*1000 AS ts_ms, ROUND(temp_c*9/5+32,1) AS temp_f FROM readings WHERE device_id='ts-01' AND temp_c IS NOT NULL AND sim=0 AND ($since IS NULL OR julianday(COALESCE(sample_ts,received_ts)) >= julianday($since)) ORDER BY ts_ms ASC",
+    "x": 1490,
+    "y": 300,
+    "wires": [
+      [
+        "73450066cea4f280"
+      ]
+    ]
+  },
+  {
+    "id": "73450066cea4f280",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Format saved chart",
+    "func": "return {action:'replace',topic:'Temperature (F)',payload:msg.payload};",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1680,
+    "y": 300,
+    "wires": [
+      [
+        "7e5a0c1d2e3b0109"
+      ]
+    ]
+  },
+  {
+    "id": "19455455732c0d23",
+    "type": "sqlite",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Read alarm and offline history",
+    "mydb": "6838c7b04898a9d7",
+    "sqlquery": "prepared",
+    "sql": "SELECT kind,start_ts,end_ts,peak_temp_c,duration_s FROM alarm_events WHERE device_id='ts-01' ORDER BY id DESC LIMIT 100",
+    "x": 1490,
+    "y": 350,
+    "wires": [
+      [
+        "5a7933f7e0c4993d"
+      ]
+    ]
+  },
+  {
+    "id": "5a7933f7e0c4993d",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Format event history",
+    "func": "\nmsg.payload=(msg.payload || []).map(e=>({\n kind:e.kind.toUpperCase(), start:e.start_ts.replace('T',' ').replace('Z',' UTC'),\n end:e.end_ts ? e.end_ts.replace('T',' ').replace('Z',' UTC') : 'ACTIVE',\n peak:e.peak_temp_c == null ? '-' : (e.peak_temp_c*9/5+32).toFixed(1)+' F',\n duration:e.duration_s == null ? '-' : Math.round(e.duration_s/60)+' min'\n}));\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1680,
+    "y": 350,
+    "wires": [
+      [
+        "aef038882565f4d2"
+      ]
+    ]
+  },
+  {
+    "id": "aef038882565f4d2",
+    "type": "ui-template",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Saved alarm history",
+    "group": "7e5a0c1d2e3b0014",
+    "order": 3,
+    "width": 6,
+    "height": 4,
+    "format": "<template><div style=\"overflow:auto\"><table style=\"width:100%;text-align:left\"><thead><tr><th>Event</th><th>Start</th><th>End</th><th>Peak</th><th>Duration</th></tr></thead><tbody><tr v-for=\"(row,i) in (msg?.payload || [])\" :key=\"i\"><td>{{row.kind}}</td><td>{{row.start}}</td><td>{{row.end}}</td><td>{{row.peak}}</td><td>{{row.duration}}</td></tr></tbody></table></div></template>",
+    "x": 1870,
+    "y": 350,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "2bd2e0e0f1044e25",
+    "type": "inject",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Load history on deploy",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": true,
+    "onceDelay": 2,
+    "topic": "history-range",
+    "payload": "24h",
+    "payloadType": "str",
+    "x": 1050,
+    "y": 300,
+    "wires": [
+      [
+        "39eccacdf6c6005d",
+        "8c0aa7b4c2e06101"
+      ]
+    ]
+  },
+  {
+    "id": "05ec8bca186af9c7",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Validate online or Last Will",
+    "func": "\nconst state=String(msg.payload).trim();\nif (state!=='online' && state!=='offline') return null;\nmsg.newState=state; msg.device='ts-01'; msg.when=new Date().toISOString();\nmsg.params={$device:msg.device};\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 390,
+    "y": 410,
+    "wires": [
+      [
+        "a5e4153de15e7aba"
+      ]
+    ]
+  },
+  {
+    "id": "a5e4153de15e7aba",
+    "type": "sqlite",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Read saved connection state",
+    "mydb": "6838c7b04898a9d7",
+    "sqlquery": "prepared",
+    "sql": "SELECT state FROM connection_state WHERE device_id=$device",
+    "x": 600,
+    "y": 410,
+    "wires": [
+      [
+        "099f261519cdf4bc"
+      ]
+    ]
+  },
+  {
+    "id": "099f261519cdf4bc",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Ignore repeated connection state",
+    "func": "\nmsg.previousState=msg.payload[0] ? msg.payload[0].state : null;\nif (msg.previousState===msg.newState) return null;\nmsg.params={$device:msg.device,$state:msg.newState,$when:msg.when};\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 830,
+    "y": 410,
+    "wires": [
+      [
+        "2f2b8c89e4a478be"
+      ]
+    ]
+  },
+  {
+    "id": "333d5be590a6484b",
+    "type": "sqlite",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Save connection state",
+    "mydb": "6838c7b04898a9d7",
+    "sqlquery": "prepared",
+    "sql": "INSERT INTO connection_state(device_id,state,changed_ts) VALUES($device,$state,$when) ON CONFLICT(device_id) DO UPDATE SET state=excluded.state, changed_ts=excluded.changed_ts",
+    "x": 1050,
+    "y": 410,
+    "wires": [
+      [
+        "70d5adce5fda6242"
+      ]
+    ]
+  },
+  {
+    "id": "2f2b8c89e4a478be",
+    "type": "sqlite",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Close offline event",
+    "mydb": "6838c7b04898a9d7",
+    "sqlquery": "prepared",
+    "sql": "UPDATE alarm_events SET end_ts=$when, duration_s=MAX(0,ROUND((julianday($when)-julianday(start_ts))*86400)) WHERE device_id=$device AND kind='offline' AND end_ts IS NULL AND $state='online'",
+    "x": 1260,
+    "y": 410,
+    "wires": [
+      [
+        "878917041f4f5127"
+      ]
+    ]
+  },
+  {
+    "id": "b6c3d164d6b6d97e",
+    "type": "sqlite",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Open offline event",
+    "mydb": "6838c7b04898a9d7",
+    "sqlquery": "prepared",
+    "sql": "INSERT INTO alarm_events(device_id,kind,start_ts) SELECT $device,'offline',$when WHERE $state='offline' AND NOT EXISTS(SELECT 1 FROM alarm_events WHERE device_id=$device AND kind='offline' AND end_ts IS NULL)",
+    "x": 1460,
+    "y": 410,
+    "wires": [
+      [
+        "e38008ed92ade564"
+      ]
+    ]
+  },
+  {
+    "id": "40a38bc034ee0441",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Notify offline and recovery",
+    "func": "\nif (msg.newState==='online' && msg.previousState!=='offline') return [null,{payload:'Online'}];\nconst alert=msg.newState==='offline';\nconst out={topic:alert?'TemperaSure OFFLINE':'TemperaSure online again',\n payload:'Box '+msg.device+' '+(alert?'went offline':'came back online')+' at '+msg.when+'.'};\nreturn [out,{payload:alert?'Offline':'Online'}];\n",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1660,
+    "y": 410,
+    "wires": [
+      [
+        "7e5a0c1d2e3b010d",
+        "4e0e1a9795099c3d",
+        "7e5a0c1d2e3b010e"
+      ],
+      [
+        "7e5a0c1d2e3b010b"
+      ]
+    ]
+  },
+  {
+    "id": "dde9401de81208ff",
+    "type": "catch",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "SQLite errors (no ACK)",
+    "scope": [
+      "56c578982cea82c5",
+      "d07a03db431da174",
+      "a5e4153de15e7aba",
+      "333d5be590a6484b",
+      "2f2b8c89e4a478be",
+      "b6c3d164d6b6d97e",
+      "9a0ab69f17998081"
+    ],
+    "uncaught": false,
+    "x": 780,
+    "y": 540,
+    "wires": [
+      [
+        "7e5a0c1d2e3b010e"
+      ]
+    ]
+  },
+  {
+    "id": "0860f52cdd0d8e81",
+    "type": "delay",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Wait for SQLite schema",
+    "pauseType": "delay",
+    "timeout": "2",
+    "timeoutUnits": "seconds",
+    "rate": "1",
+    "nbRateUnits": "1",
+    "rateUnits": "second",
+    "randomFirst": "1",
+    "randomLast": "5",
+    "randomUnits": "seconds",
+    "drop": false,
+    "allowrate": false,
+    "outputs": 1,
+    "x": 270,
+    "y": 410,
+    "wires": [
+      [
+        "05ec8bca186af9c7"
+      ]
+    ]
+  },
+  {
+    "id": "19d32ea1ce3dc03a",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Confirm Save reading prepared",
+    "func": "if (!Array.isArray(msg.payload)) { node.error('SQLite did not confirm the write', msg); return null; } return msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1160,
+    "y": 90,
+    "wires": [
+      [
+        "731df8a5a7747465",
+        "7e5a0c1d2e3b0105",
+        "39eccacdf6c6005d",
+        "6d84a3d48191955e"
+      ]
+    ]
+  },
+  {
+    "id": "70d5adce5fda6242",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Confirm Save connection state",
+    "func": "if (!Array.isArray(msg.payload)) { node.error('SQLite did not confirm the write', msg); return null; } return msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1160,
+    "y": 440,
+    "wires": [
+      [
+        "40a38bc034ee0441",
+        "39eccacdf6c6005d"
+      ]
+    ]
+  },
+  {
+    "id": "878917041f4f5127",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Confirm Close offline event",
+    "func": "if (!Array.isArray(msg.payload)) { node.error('SQLite did not confirm the write', msg); return null; } return msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1370,
+    "y": 440,
+    "wires": [
+      [
+        "b6c3d164d6b6d97e"
+      ]
+    ]
+  },
+  {
+    "id": "e38008ed92ade564",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Confirm Open offline event",
+    "func": "if (!Array.isArray(msg.payload)) { node.error('SQLite did not confirm the write', msg); return null; } return msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1570,
+    "y": 440,
+    "wires": [
+      [
+        "333d5be590a6484b"
+      ]
+    ]
   }
 ]
