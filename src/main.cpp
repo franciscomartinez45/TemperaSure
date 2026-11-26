@@ -58,11 +58,10 @@ constexpr float HYSTERESIS_C  = 0.2f;
 // TEMP_OFFSET_C = reference - BMP280 reading.
 constexpr float TEMP_OFFSET_C = 0.0f;
 
-// Timing. The Progress Report says "every 10 minutes and immediately on any status change".
-// We check the temperature much more often than we send, so the local alarm and the
-// "immediately on change" message react within SENSE_PERIOD_MS.
+// Check and routinely report every 10 s, matching main. Status changes still queue a
+// reading immediately; SQLite and the dashboard retain the full history.
 constexpr uint32_t SENSE_PERIOD_MS    = 10000;     // read + decide every 10 s
-constexpr uint32_t PUBLISH_PERIOD_MS  = 600000;    // routine reading every 10 min
+constexpr uint32_t PUBLISH_PERIOD_MS  = 10000;     // routine reading every 10 s
 
 // Network (same values and reasoning as Lab 5)
 constexpr uint16_t MQTT_PORT        = 8883;    // MQTT over TLS

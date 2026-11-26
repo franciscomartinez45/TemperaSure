@@ -8,7 +8,7 @@ A room-temperature medicine-box monitor. A BMP280 in the box feeds an ESP32, whi
 2. Open Serial Monitor at 115200. A board provisioned with Lab 5 keeps its Wi-Fi and MQTT credentials in the `iot-lab5` NVS namespace. Otherwise enter them when prompted. `PROVISION` changes them; `FORGET` erases credentials but leaves temperature limits intact.
 3. The board needs a correct NTP clock to verify the EMQX Serverless certificate. The trusted DigiCert Global Root CA is in `include/broker_ca.h`; check the deployment's current CA before a production demonstration. MQTT will wait for NTP rather than connect without certificate verification.
 
-The ESP32 senses every **10 seconds**, queues a routine reading every **10 minutes**, and queues a reading immediately on a status change, limit save, or MQTT reconnect. The buzzer warns every 30 seconds in `warn` and every 2 seconds in `alarm` or `fault`. An MQTT Last Will publishes retained `offline` on an unexpected disconnect. Deep sleep is intentionally disabled because it would break the persistent MQTT connection and Last Will behavior.
+The ESP32 senses and queues a routine reading every **10 seconds**, matching `main`; it also queues a reading immediately on a status change, limit save, or MQTT reconnect. Node-RED saves readings in SQLite, and the dashboard can show the full history. The buzzer warns every 30 seconds in `warn` and every 2 seconds in `alarm` or `fault`. An MQTT Last Will publishes retained `offline` on an unexpected disconnect. Deep sleep is intentionally disabled because it would break the persistent MQTT connection and Last Will behavior.
 
 ### Set the alarm range on the box
 
