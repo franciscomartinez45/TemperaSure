@@ -6,6 +6,10 @@ try {
   if (err.code !== 'MODULE_NOT_FOUND') throw err;
 }
 
+// A fresh volume has no flow filename in the base image settings.
+// Keep any filename already selected by an existing installation.
+settings.flowFile ||= 'flows.json';
+
 const hash = process.env.NODE_RED_ADMIN_HASH || '';
 if (!/^\$2[aby]\$\d\d\$/.test(hash)) {
   throw new Error('NODE_RED_ADMIN_HASH must be a bcrypt password hash');

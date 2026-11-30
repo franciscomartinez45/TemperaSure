@@ -11,14 +11,8 @@ services:
     volumes:
       - node_red_data:/data
       - ./nodered/secure-settings.js:/opt/temperasure/secure-settings.js:ro
-    entrypoint:
-      - node
-      - /usr/src/node-red/node_modules/node-red/red.js
-      - --userDir
-      - /data
-      - --settings
-      - /opt/temperasure/secure-settings.js
+    entrypoint: ["/bin/sh", "/opt/temperasure/start.sh"]
 
 volumes:
   node_red_data:
-    external: true
+    name: node_red_data

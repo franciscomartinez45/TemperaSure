@@ -152,3 +152,77 @@ assert.equal(run('Send only if recipient configured', { payload: 'test' },
   { ALERT_RECIPIENTS: 'caregiver@example.com' }).to, 'caregiver@example.com');
 
 console.log('Flow functions, unit conversions, banner states, ACK and alert paths passed');
+
+const dashboardSettings = {temperatureUnit: 'C', historyRange: '72h'};
+const init = run('Route dashboard v2 requests', {topic: 'dashboard-init'}, {}, dashboardSettings);
+assert.equal(init[4].payload, 'C');
+assert.equal(init[5].payload, '72h');
+assert.equal(run('Route dashboard v2 requests', {topic: 'history-range', payload: '7d'})[0].payload, '7d');
+assert.equal(run('Route dashboard v2 requests', {topic: 'temperature-unit', payload: 'F'})[3].payload, 'F');
+assert.equal(run('Dashboard v2 live reading', {reading}).payload.low_c, 20);
+assert.equal(run('Dashboard v2 chart points', {payload: [{ts_ms: 1, temp_c: 20}]}).payload[0].temp_c, 20);
+assert.ok(byName('TemperaSure dashboard v2').format.includes("temperasure-language"));
+assert.equal(run('Dashboard v2 stored reading', {payload: [{status: 'fault', temp_c: 22}]}).payload.temp_c, null);
+
+const script = fs.readFileSync('nodered/dashboard/temperasure.html', 'utf8')
+  .match(/<script>([\s\S]*?)<\/script>/)[1].replace('export default', 'module.exports =');
+const componentModule = {exports: {}};
+new Function('module', script)(componentModule);
+const component = componentModule.exports;
+const view = {...component.data(), ...component.methods, now: Date.parse('2026-11-29T12:00:00Z')};
+assert.equal(component.computed.connectionLevel.call(view), 'pending');
+view.connection = {mqtt_state: 'offline'};
+assert.equal(component.computed.connectionLevel.call(view), 'disconnected');
+view.connection = {mqtt_state: 'online', sample_ts: '2026-11-29T11:50:00Z'};
+assert.equal(component.computed.connectionLevel.call(view), 'stale');
+view.connection.sample_ts = '2026-11-29T11:59:00Z';
+assert.equal(component.computed.connectionLevel.call(view), 'fresh');
+assert.equal(component.computed.within.call(view), '—');
+view.stats = {samples: 4, within_count: 3};
+assert.equal(component.computed.within.call(view), '75%');
+view.range = '24h';
+view.baseDomain = component.computed.baseDomain.call(view);
+view.zoomScale = 1;
+assert.equal(component.computed.chartDomain.call(view)[0], view.now - 86400000);
+view.history = [{ts_ms: view.now - 3060000}, {ts_ms: view.now}];
+view.baseDomain = component.computed.baseDomain.call(view);
+const zoomed = component.computed.chartDomain.call(view);
+assert.ok(zoomed[1] - zoomed[0] < 3600000);
+assert.ok(zoomed[0] < view.history[0].ts_ms && zoomed[1] > view.now);
+view.chartDomain = zoomed;
+view.zoom(1);
+assert.equal(view.zoomLevel, 1);
+assert.equal(view.pan, 0.5);
+view.zoomScale = 2;
+assert.equal(component.computed.chartDomain.call(view)[1] - component.computed.chartDomain.call(view)[0],
+  (zoomed[1] - zoomed[0]) / 2);
+view.baseDomain = [0, 100];
+view.chartDomain = [0, 100];
+view.zoomLevel = 0;
+view.zoomScale = 1;
+const clickAtQuarter = {button: 0, clientX: 286.5,
+  currentTarget: {getBoundingClientRect: () => ({left: 0, width: 1000})}};
+view.zoomAtPointer(1, clickAtQuarter);
+assert.equal(view.zoomLevel, 1);
+assert.ok(Math.abs(view.pan - 0.25) < 1e-10);
+view.zoomScale = 2;
+view.chartDomain = component.computed.chartDomain.call(view);
+assert.ok(Math.abs(view.chartDomain[0] - 12.5) < 1e-10);
+assert.ok(Math.abs(view.chartDomain[1] - 62.5) < 1e-10);
+view.zoomAtPointer(-1, clickAtQuarter);
+assert.equal(view.zoomLevel, 0);
+assert.equal(view.pan, 0.5);
+component.watch.msg.handler.call(view, {topic: 'history-range', payload: '7d'});
+assert.equal(view.zoomLevel, 0);
+assert.equal(view.pan, 0.5);
+assert.equal(view.range, '7d');
+view.history = [{ts_ms: 1, temp_c: 20, segment: 0}, {ts_ms: 2, temp_c: 21, segment: 0},
+  {ts_ms: 60003, temp_c: 22, segment: 1}];
+view.chartDomain = [1, 60003];
+view.y = (v) => v;
+assert.equal(component.computed.paths.call(view).length, 2);
+assert.equal(component.computed.isolatedPoints.call(view).length, 1);
+view.chartDomain = [1, 2];
+assert.equal(component.computed.paths.call(view).length, 1);
+assert.equal(view.duration({duration_s: 21}), '21 s');
+assert.equal(view.duration({duration_s: 8863 * 60}), '6 d 3 h');

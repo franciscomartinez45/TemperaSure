@@ -27,9 +27,13 @@ jobs:
         with:
           python-version: '3.12'
       - name: Test Node-RED flow
-        run: node tests/test_flow.js
+        run: |
+          python scripts/build_dashboard.py --check
+          node tests/test_flow.js
       - name: Test SQLite schema and history
-        run: python -m unittest discover -s tests -p 'test_*.py' -q
+        run: |
+          sh -n nodered/start.sh
+          python -m unittest discover -s tests -p 'test_*.py' -q
 
   firmware:
     name: ESP32 firmware build

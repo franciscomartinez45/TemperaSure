@@ -96,7 +96,7 @@
     "type": "ui-page",
     "name": "TemperaSure",
     "ui": "a5f0c1d2e3b40010",
-    "path": "/temperasure",
+    "path": "/temperasure-legacy",
     "icon": "thermometer",
     "layout": "grid",
     "theme": "a5f0c1d2e3b40011",
@@ -124,7 +124,7 @@
     ],
     "order": 4,
     "className": "",
-    "visible": "true",
+    "visible": "false",
     "disabled": "false"
   },
   {
@@ -340,28 +340,6 @@
     "wires": []
   },
   {
-    "id": "71e5c4a0f8b25010",
-    "type": "ui-template",
-    "z": "7e5a0c1d2e3b0001",
-    "ui": "a5f0c1d2e3b40010",
-    "name": "Header temperature unit toggle",
-    "templateScope": "widget:ui",
-    "order": 1,
-    "width": 0,
-    "height": 0,
-    "storeOutMessages": true,
-    "passthru": false,
-    "resendOnRefresh": true,
-    "format": "<template><div class=\"temp-unit-control\" role=\"group\" aria-label=\"Temperature units\"><span :class=\"{'temp-unit-control__active': msg?.payload !== 'C'}\">°F</span><label class=\"temp-unit-control__switch\"><input type=\"checkbox\" role=\"switch\" aria-label=\"Temperature units\" :checked=\"msg?.payload === 'C'\" @change=\"send({topic:'temperature-unit',payload:$event.target.checked?'C':'F'})\"><span class=\"temp-unit-control__track\"></span></label><span :class=\"{'temp-unit-control__active': msg?.payload === 'C'}\">°C</span></div></template><style>.temp-unit-control{position:fixed;top:21px;right:24px;z-index:1100;display:flex;align-items:center;gap:8px;height:22px;white-space:nowrap;color:#fff;font-size:14px}.temp-unit-control>span{opacity:.65;font-weight:500}.temp-unit-control>span.temp-unit-control__active{opacity:1;font-weight:700}.temp-unit-control__switch{position:relative;display:inline-flex;width:38px;height:22px;cursor:pointer}.temp-unit-control__switch input{position:absolute;width:1px;height:1px;opacity:0}.temp-unit-control__track{position:absolute;inset:0;border-radius:12px;background:rgba(255,255,255,.35);transition:background .15s}.temp-unit-control__track:before{content:'';position:absolute;left:2px;top:2px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .15s}.temp-unit-control__switch input:checked+.temp-unit-control__track{background:rgba(255,255,255,.6)}.temp-unit-control__switch input:checked+.temp-unit-control__track:before{transform:translateX(16px)}.temp-unit-control__switch input:focus-visible+.temp-unit-control__track{outline:2px solid currentColor;outline-offset:3px}</style>",
-    "x": 400,
-    "y": 220,
-    "wires": [
-      [
-        "71e5c4a0f8b25011"
-      ]
-    ]
-  },
-  {
     "id": "7e5a0c1d2e3b0108",
     "type": "ui-text",
     "z": "7e5a0c1d2e3b0001",
@@ -401,10 +379,26 @@
     "chips": false,
     "clearable": false,
     "options": [
-      {"label": "Last 24 hours", "value": "24h", "type": "str"},
-      {"label": "Last 72 hours", "value": "72h", "type": "str"},
-      {"label": "Last 7 days", "value": "7d", "type": "str"},
-      {"label": "All saved data", "value": "all", "type": "str"}
+      {
+        "label": "Last 24 hours",
+        "value": "24h",
+        "type": "str"
+      },
+      {
+        "label": "Last 72 hours",
+        "value": "72h",
+        "type": "str"
+      },
+      {
+        "label": "Last 7 days",
+        "value": "7d",
+        "type": "str"
+      },
+      {
+        "label": "All saved data",
+        "value": "all",
+        "type": "str"
+      }
     ],
     "payload": "24h",
     "topic": "history-range",
@@ -414,7 +408,11 @@
     "msgTrigger": "onChange",
     "x": 1050,
     "y": 260,
-    "wires": [["39eccacdf6c6005d"]]
+    "wires": [
+      [
+        "39eccacdf6c6005d"
+      ]
+    ]
   },
   {
     "id": "7e5a0c1d2e3b0109",
@@ -803,7 +801,9 @@
     "y": 300,
     "wires": [
       [
-        "cdc7ee8566e267db"
+        "ts_v2_chart_sql",
+        "ts_v2_stats_sql",
+        "ts_v2_range"
       ],
       [
         "19455455732c0d23"
@@ -858,7 +858,8 @@
     "y": 350,
     "wires": [
       [
-        "5a7933f7e0c4993d"
+        "5a7933f7e0c4993d",
+        "ts_v2_events"
       ]
     ]
   },
@@ -1126,7 +1127,8 @@
         "7e5a0c1d2e3b0105",
         "39eccacdf6c6005d",
         "6d84a3d48191955e",
-        "71e5c4a0f8b25006"
+        "71e5c4a0f8b25006",
+        "ts_v2_live"
       ]
     ]
   },
@@ -1283,7 +1285,8 @@
     "y": 480,
     "wires": [
       [
-        "71e5c4a0f8b25007"
+        "71e5c4a0f8b25007",
+        "ts_v2_connection"
       ]
     ]
   },
@@ -1359,7 +1362,7 @@
     "y": 260,
     "wires": [
       [
-        "71e5c4a0f8b25010"
+        "ts_v2_widget"
       ],
       [
         "39eccacdf6c6005d"
@@ -1409,7 +1412,8 @@
     "y": 260,
     "wires": [
       [
-        "71e5c4a0f8b25014"
+        "71e5c4a0f8b25014",
+        "ts_v2_stored"
       ]
     ]
   },
@@ -1430,6 +1434,290 @@
     "wires": [
       [
         "7e5a0c1d2e3b0105"
+      ]
+    ]
+  },
+  {
+    "id": "ts_v2_theme",
+    "type": "ui-theme",
+    "name": "TemperaSure warm",
+    "colors": {
+      "surface": "#FFFEFC",
+      "primary": "#AA563A",
+      "bgPage": "#F7F5F1",
+      "groupBg": "#FFFEFC",
+      "groupOutline": "#DED9D1"
+    },
+    "sizes": {
+      "density": "default",
+      "pagePadding": "0px",
+      "groupGap": "0px",
+      "groupBorderRadius": "0px",
+      "widgetGap": "0px"
+    }
+  },
+  {
+    "id": "ts_v2_page",
+    "type": "ui-page",
+    "name": "TemperaSure",
+    "ui": "a5f0c1d2e3b40010",
+    "path": "/temperasure",
+    "icon": "thermometer",
+    "layout": "grid",
+    "theme": "ts_v2_theme",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": 0,
+        "cols": 3
+      },
+      {
+        "name": "Tablet",
+        "px": 576,
+        "cols": 6
+      },
+      {
+        "name": "Small Desktop",
+        "px": 768,
+        "cols": 9
+      },
+      {
+        "name": "Desktop",
+        "px": 1024,
+        "cols": 12
+      }
+    ],
+    "order": 1,
+    "className": "ts-v2-page",
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "ts_v2_widget",
+    "type": "ui-template",
+    "z": "7e5a0c1d2e3b0001",
+    "page": "ts_v2_page",
+    "name": "TemperaSure dashboard v2",
+    "templateScope": "widget:page",
+    "order": 1,
+    "width": 0,
+    "height": 0,
+    "storeOutMessages": false,
+    "passthru": false,
+    "resendOnRefresh": false,
+    "format": "<template>\n<main class=\"ts-app\">\n  <header class=\"ts-head\">\n    <div><h1>TemperaSure</h1><p class=\"ts-device\">{{tr('device')}} TS-01</p></div>\n    <div class=\"ts-controls\">\n      <div class=\"ts-toggle\" :aria-label=\"tr('units')\"><button :aria-pressed=\"unit==='F'\" :class=\"{on:unit==='F'}\" @click=\"changeUnit('F')\">°F</button><button :aria-pressed=\"unit==='C'\" :class=\"{on:unit==='C'}\" @click=\"changeUnit('C')\">°C</button></div>\n      <div class=\"ts-toggle\" :aria-label=\"tr('language')\"><button :aria-pressed=\"lang==='en'\" :class=\"{on:lang==='en'}\" @click=\"changeLang('en')\">EN</button><button :aria-pressed=\"lang==='es'\" :class=\"{on:lang==='es'}\" @click=\"changeLang('es')\">ES</button></div>\n    </div>\n  </header>\n  <section class=\"ts-overview\" aria-live=\"polite\">\n    <div><p class=\"ts-label\">{{tr('current')}}</p><div class=\"ts-value\">{{fmt(latest?.temp_c)}}<small>°{{unit}}</small></div><p class=\"ts-muted\">{{tr('lastReading')}} · {{date(latest?.ts)}}</p></div>\n    <div class=\"ts-details\">\n      <div class=\"ts-connection\" :class=\"'ts-'+connectionLevel\"><i></i>{{tr(connectionLevel)}}</div>\n      <p class=\"ts-muted\">{{tr('lastConnected')}} · {{date(connection?.last_connected_ts)}}</p>\n      <dl><div><dt>{{tr('temperatureStatus')}}</dt><dd :class=\"'ts-'+(latest?.status||'unknown')\">{{tr(latest?.status||'unknown')}}</dd></div><div><dt>{{tr('configuredRange')}}</dt><dd>{{fmt(latest?.low_c)}} – {{fmt(latest?.high_c)}} °{{unit}}</dd></div></dl>\n      <details><summary>{{tr('diagnostics')}}</summary><p>{{tr('signal')}} {{latest?.rssi??'—'}} dBm · {{tr('sequence')}} {{latest?.seq??'—'}} · {{tr('dropped')}} {{latest?.dropped??'—'}} · {{tr('uptime')}} {{latest?.uptime_s??'—'}} s</p></details>\n    </div>\n  </section>\n  <section class=\"ts-section\">\n    <div class=\"ts-section-head\"><h2>{{tr('history')}}</h2><label>{{tr('period')}}<select :value=\"range\" @change=\"changeRange($event.target.value)\"><option value=\"24h\">{{tr('h24')}}</option><option value=\"72h\">{{tr('h72')}}</option><option value=\"7d\">{{tr('d7')}}</option><option value=\"all\">{{tr('allData')}}</option></select></label></div>\n    <div class=\"ts-stats\"><div><span>{{tr('minimum')}}</span><strong>{{fmt(stats?.min_c)}}<small> °{{unit}}</small></strong></div><div><span>{{tr('average')}}</span><strong>{{fmt(stats?.avg_c)}}<small> °{{unit}}</small></strong></div><div><span>{{tr('maximum')}}</span><strong>{{fmt(stats?.max_c)}}<small> °{{unit}}</small></strong></div><div><span>{{tr('within')}}</span><strong>{{within}}</strong></div></div>\n    <div class=\"ts-chart-title\"><b>{{tr('trend')}}</b><div class=\"ts-zoom\" role=\"group\" :aria-label=\"tr('zoom')\"><button type=\"button\" :aria-label=\"tr('zoomOut')\" :disabled=\"!zoomLevel || !history.length\" @click=\"zoom(-1)\">−</button><span>{{zoomScale}}×</span><button type=\"button\" :aria-label=\"tr('zoomIn')\" :disabled=\"zoomLevel===4 || history.length<2\" @click=\"zoom(1)\">+</button><button type=\"button\" :disabled=\"!zoomLevel\" @click=\"resetZoom\">{{tr('fit')}}</button></div></div>\n    <p class=\"ts-limits\">{{tr('currentLimits')}} · {{tr('lower')}} {{fmt(latest?.low_c)}} °{{unit}} · {{tr('upper')}} {{fmt(latest?.high_c)}} °{{unit}}</p>\n    <p v-if=\"!history.length\" class=\"ts-empty\">{{tr('noReadings')}}</p>\n    <div v-else class=\"ts-chart\"><div class=\"ts-plot\"><svg viewBox=\"0 0 1000 300\" preserveAspectRatio=\"none\" role=\"img\" :aria-label=\"tr('chartLabel')\" @pointermove=\"moveCrosshair\" @pointerleave=\"hover=null\" @pointercancel=\"hover=null\" @click=\"zoomAtPointer(1,$event)\" @contextmenu.stop.prevent=\"zoomAtPointer(-1,$event)\"><line v-for=\"tick in ticks\" :key=\"tick.y\" x1=\"54\" x2=\"984\" :y1=\"tick.y\" :y2=\"tick.y\" class=\"ts-grid\"/><line v-if=\"lowY!==null\" x1=\"54\" x2=\"984\" :y1=\"lowY\" :y2=\"lowY\" class=\"ts-limit\"/><line v-if=\"highY!==null\" x1=\"54\" x2=\"984\" :y1=\"highY\" :y2=\"highY\" class=\"ts-limit\"/><path v-for=\"(path,i) in paths\" :key=\"i\" :d=\"path\" class=\"ts-line\"/><circle v-for=\"(point,i) in isolatedPoints\" :key=\"'p'+i\" :cx=\"point.x\" :cy=\"point.y\" r=\"5\" class=\"ts-point\"/><line v-if=\"hover\" :x1=\"hover.x\" :x2=\"hover.x\" y1=\"40\" y2=\"270\" class=\"ts-crosshair\"/><line v-if=\"hover\" x1=\"54\" x2=\"984\" :y1=\"hover.y\" :y2=\"hover.y\" class=\"ts-crosshair\"/><text v-for=\"tick in ticks\" :key=\"'t'+tick.y\" x=\"46\" :y=\"tick.y+4\" text-anchor=\"end\" class=\"ts-axis\">{{tick.label}}</text></svg><div v-if=\"hover\" class=\"ts-hover-time\" :style=\"{left:hover.labelPercent+'%'}\">{{axisDate(hoverTime)}}</div></div><div class=\"ts-axis-dates\"><span>{{axisDate(chartDomain[0])}}</span><span>{{axisDate(chartDomain[1])}}</span></div><input v-if=\"zoomLevel\" v-model.number=\"pan\" class=\"ts-pan\" type=\"range\" min=\"0\" max=\"1\" step=\"0.01\" :aria-label=\"tr('position')\"></div>\n    <p class=\"ts-muted ts-note\">{{tr('validSamples')}}: {{stats?.samples??0}}</p>\n  </section>\n  <section class=\"ts-section ts-events\"><div class=\"ts-section-head\"><h2>{{tr('events')}}</h2><label>{{tr('filter')}}<select v-model=\"eventFilter\"><option value=\"all\">{{tr('allEvents')}}</option><option value=\"alarm\">{{tr('alarm')}}</option><option value=\"fault\">{{tr('fault')}}</option><option value=\"offline\">{{tr('offline')}}</option></select></label></div>\n    <p v-if=\"!filteredEvents.length\" class=\"ts-empty\">{{tr('noEvents')}}</p>\n    <div v-else class=\"ts-table\"><table><thead><tr><th>{{tr('event')}}</th><th>{{tr('started')}}</th><th>{{tr('ended')}}</th><th>{{tr('peak')}}</th><th>{{tr('duration')}}</th></tr></thead><tbody><tr v-for=\"(e,i) in filteredEvents\" :key=\"i\"><td :class=\"'ts-'+e.kind\">{{tr(e.kind)}}</td><td :data-label=\"tr('started')\">{{date(e.start_ts)}}</td><td :data-label=\"tr('ended')\">{{e.end_ts?date(e.end_ts):tr('active')}}</td><td :data-label=\"tr('peak')\" :class=\"{'ts-no-peak':e.peak_temp_c==null}\">{{e.peak_temp_c==null?'—':fmt(e.peak_temp_c)+' °'+unit}}</td><td :data-label=\"tr('duration')\">{{duration(e)}}</td></tr></tbody></table></div>\n  </section>\n</main>\n</template>\n<script>\nexport default {\n data(){return {copy:{\n en:{device:'Device',units:'Temperature units',language:'Language',current:'Current temperature',lastReading:'Last reading',lastConnected:'Last connected',temperatureStatus:'Temperature status',configuredRange:'Configured range',diagnostics:'Device diagnostics',signal:'Signal',sequence:'Sequence',dropped:'Device dropped',uptime:'Uptime',history:'Temperature history',period:'Period',h24:'Last 24 hours',h72:'Last 72 hours',d7:'Last 7 days',allData:'All saved data',minimum:'Minimum',average:'Average',maximum:'Maximum',within:'Within range',trend:'Temperature over time',currentLimits:'Current limits',zoom:'Chart zoom',zoomIn:'Zoom in',zoomOut:'Zoom out',fit:'Fit',position:'Chart position',lower:'Low',upper:'High',noReadings:'No readings in this period.',chartLabel:'Temperature trend for selected period',validSamples:'Valid samples',events:'Events',filter:'Filter',allEvents:'All events',event:'Event',started:'Started',ended:'Ended',peak:'Peak',duration:'Duration',noEvents:'No events match this filter.',active:'Active',ok:'Within range',warn:'Near a limit',alarm:'Alarm',fault:'Sensor fault',offline:'Offline',unknown:'Status unknown',fresh:'Connected · receiving data',stale:'Connected · data delayed',disconnected:'Disconnected',pending:'Connection unknown'},\n es:{device:'Dispositivo',units:'Unidad de temperatura',language:'Idioma',current:'Temperatura actual',lastReading:'Última lectura',lastConnected:'Última conexión',temperatureStatus:'Estado de temperatura',configuredRange:'Intervalo configurado',diagnostics:'Datos del dispositivo',signal:'Señal',sequence:'Secuencia',dropped:'Lecturas perdidas',uptime:'Tiempo activo',history:'Historial de temperatura',period:'Período',h24:'Últimas 24 horas',h72:'Últimas 72 horas',d7:'Últimos 7 días',allData:'Todos los datos',minimum:'Mínima',average:'Promedio',maximum:'Máxima',within:'Dentro del intervalo',trend:'Temperatura a lo largo del tiempo',currentLimits:'Límites actuales',zoom:'Zoom del gráfico',zoomIn:'Acercar',zoomOut:'Alejar',fit:'Ajustar',position:'Posición del gráfico',lower:'Inferior',upper:'Superior',noReadings:'No hay lecturas en este período.',chartLabel:'Tendencia de temperatura en el período seleccionado',validSamples:'Muestras válidas',events:'Eventos',filter:'Filtrar',allEvents:'Todos los eventos',event:'Evento',started:'Inicio',ended:'Fin',peak:'Máximo',duration:'Duración',noEvents:'No hay eventos con este filtro.',active:'Activo',ok:'Dentro del intervalo',warn:'Cerca de un límite',alarm:'Alarma',fault:'Falla del sensor',offline:'Sin conexión',unknown:'Estado desconocido',fresh:'Conectado · recibe datos',stale:'Conectado · datos atrasados',disconnected:'Desconectado',pending:'Conexión desconocida'}\n},lang:'en',unit:'F',range:'24h',eventFilter:'all',latest:null,connection:null,history:[],stats:null,events:[],now:Date.now(),timer:null,zoomLevel:0,pan:.5,hover:null}},\n mounted(){try{this.lang=localStorage.getItem('temperasure-language')==='es'?'es':'en'}catch(e){} this.timer=setInterval(()=>{this.now=Date.now()},10000); this.send({topic:'dashboard-init'})},\n unmounted(){if(this.timer)clearInterval(this.timer)},\n watch:{msg:{immediate:true,handler(m){if(!m)return;const p=m.payload; if(m.topic==='live')this.latest=p;else if(m.topic==='connection')this.connection=p;else if(m.topic==='history')this.history=Array.isArray(p)?p:[];else if(m.topic==='stats')this.stats=p;else if(m.topic==='events')this.events=Array.isArray(p)?p:[];else if(m.topic==='temperature-unit'&&(p==='F'||p==='C'))this.unit=p;else if(m.topic==='history-range'&&['24h','72h','7d','all'].includes(p)){if(p!==this.range)this.resetZoom();this.range=p}}}},\n computed:{\n  connectionLevel(){const c=this.connection;if(!c||!c.mqtt_state)return 'pending';const time=Date.parse(c.sample_ts||(!c.buffered&&c.received_ts)||'');const fresh=Number.isFinite(time)&&this.now-time>=-60000&&this.now-time<=300000;return c.mqtt_state==='online'?(fresh?'fresh':'stale'):'disconnected'},\n  filteredEvents(){return this.events.filter(e=>this.eventFilter==='all'||e.kind===this.eventFilter)},\n  within(){return this.stats&&this.stats.samples?Math.round(this.stats.within_count*100/this.stats.samples)+'%':'—'},\n  bounds(){const v=this.history.map(r=>this.convert(r.temp_c));if(this.latest?.low_c!=null)v.push(this.convert(this.latest.low_c));if(this.latest?.high_c!=null)v.push(this.convert(this.latest.high_c));if(!v.length)return [0,1];const lo=Math.min(...v),hi=Math.max(...v),pad=Math.max((hi-lo)*.12,1);return [lo-pad,hi+pad]},\n  baseDomain(){if(!this.history.length){const hours={'24h':24,'72h':72,'7d':168}[this.range]||24;return [this.now-hours*3600000,this.now]}const first=this.history[0].ts_ms,last=this.history[this.history.length-1].ts_ms,span=Math.max(last-first,600000),middle=(first+last)/2;return [middle-span*.55,middle+span*.55]},\n  chartDomain(){const [first,last]=this.baseDomain,span=(last-first)/this.zoomScale,start=first+(last-first-span)*this.pan;return [start,start+span]},\n  hoverTime(){if(!this.hover)return null;const [start,end]=this.chartDomain;return start+(this.hover.x-54)/930*(end-start)},\n  zoomScale(){return 2**this.zoomLevel},\n  ticks(){return [0,1,2,3,4].map(i=>({label:(this.bounds[0]+(this.bounds[1]-this.bounds[0])*i/4).toFixed(0),y:270-230*i/4}))},\n  lowY(){return this.latest?.low_c==null?null:this.y(this.convert(this.latest.low_c))},\n  highY(){return this.latest?.high_c==null?null:this.y(this.convert(this.latest.high_c))},\n  paths(){if(!this.history.length)return [];const [start,end]=this.chartDomain,span=end-start,out=[];let path='',prev=null;for(const r of this.history){if(r.ts_ms<start||r.ts_ms>end){if(path)out.push(path);path='';prev=null;continue}const x=54+(r.ts_ms-start)/span*930,y=this.y(this.convert(r.temp_c));if(prev===null||r.segment!==prev){if(path)out.push(path);path='M'+x.toFixed(2)+' '+y.toFixed(2)}else path+=' L'+x.toFixed(2)+' '+y.toFixed(2);prev=r.segment}if(path)out.push(path);return out},\n  isolatedPoints(){const [start,end]=this.chartDomain,visible=this.history.filter(r=>r.ts_ms>=start&&r.ts_ms<=end);return visible.filter((r,i)=>(i===0||visible[i-1].segment!==r.segment)&&(i===visible.length-1||visible[i+1].segment!==r.segment)).map(r=>({x:54+(r.ts_ms-start)/(end-start)*930,y:this.y(this.convert(r.temp_c))}))}\n },\n methods:{\n  tr(k){return this.copy[this.lang][k]||k},changeLang(v){this.lang=v;try{localStorage.setItem('temperasure-language',v)}catch(e){}},\n  changeUnit(v){if(v!==this.unit)this.send({topic:'temperature-unit',payload:v})},changeRange(v){if(v!==this.range)this.send({topic:'history-range',payload:v})},\n  resetZoom(){this.zoomLevel=0;this.pan=.5},\n  moveCrosshair(e){const rect=e.currentTarget.getBoundingClientRect(),x=(e.clientX-rect.left)/rect.width*1000,y=(e.clientY-rect.top)/rect.height*300;if(x<54||x>984||y<40||y>270){this.hover=null;return}this.hover={x,y,labelPercent:Math.max(16,Math.min(84,x/10))}},\n  zoom(direction,position=.5){const next=Math.max(0,Math.min(4,this.zoomLevel+direction));if(next===this.zoomLevel||!this.history.length)return;const [baseStart,baseEnd]=this.baseDomain,[viewStart,viewEnd]=this.chartDomain,anchor=viewStart+(viewEnd-viewStart)*position,span=(baseEnd-baseStart)/2**next,travel=baseEnd-baseStart-span;this.pan=travel?Math.max(0,Math.min(1,(anchor-position*span-baseStart)/travel)):.5;this.zoomLevel=next},\n  zoomAtPointer(direction,e){if(direction>0&&e.button!==0)return;const rect=e.currentTarget.getBoundingClientRect(),x=(e.clientX-rect.left)/rect.width;if(x<.054||x>.984)return;this.zoom(direction,(x-.054)/.93)},\n  convert(c){return this.unit==='F'?c*9/5+32:c},fmt(c){return typeof c==='number'&&Number.isFinite(c)?this.convert(c).toFixed(1):'—'},\n  date(v){if(!v)return '—';const d=new Date(v);return Number.isNaN(d.getTime())?'—':new Intl.DateTimeFormat(this.lang==='es'?'es-US':'en-US',{dateStyle:'medium',timeStyle:'short'}).format(d)},\n  axisDate(v){return v?new Intl.DateTimeFormat(this.lang==='es'?'es-US':'en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date(v)):''},\n  duration(e){const s=e.duration_s??(!e.end_ts&&e.start_ts?Math.max(0,(this.now-Date.parse(e.start_ts))/1000):null);if(s==null||!Number.isFinite(s))return '—';if(s<60)return Math.round(s)+' s';if(s<3600)return Math.round(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h '+Math.floor(s%3600/60)+' min';return Math.floor(s/86400)+' d '+Math.floor(s%86400/3600)+' h'},y(v){return 270-(v-this.bounds[0])/(this.bounds[1]-this.bounds[0])*230}\n }\n}\n</script>\n<style>\nbody:has(.ts-app) .v-app-bar{display:none!important}body:has(.ts-app) .v-main{padding-top:0!important}\n.ts-app{--bg:#F7F5F1;--ink:#24221F;--muted:#615D56;--line:#DED9D1;--accent:#AA563A;--good:#2F6653;--warn:#91601F;--danger:#A13F35;max-width:1160px;margin:auto;padding:42px 32px 80px;color:var(--ink);background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",sans-serif;line-height:1.45}.ts-app *{box-sizing:border-box}.ts-head,.ts-section-head{display:flex;justify-content:space-between;align-items:end;gap:24px}.ts-head{align-items:center;padding-bottom:30px;border-bottom:1px solid var(--line)}.ts-device{color:var(--muted);font-size:13px;margin:6px 0 0}.ts-head h1{font:normal 36px/1.1 Georgia,serif;letter-spacing:-.03em;margin:0}.ts-controls{display:flex;gap:12px}.ts-toggle{display:flex;padding:3px;background:#EEEAE3;border-radius:8px}.ts-toggle button{border:0;background:transparent;color:var(--muted);padding:7px 11px;border-radius:6px;min-width:40px;cursor:pointer;font-weight:650}.ts-toggle button.on{background:#FFFEFC;color:var(--ink);box-shadow:0 1px 2px #00000012}.ts-toggle button:focus-visible,.ts-section select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}\n.ts-zoom{display:flex;align-items:center;gap:4px}.ts-zoom button{border:1px solid var(--line);border-radius:6px;background:#FFFEFC;color:var(--ink);font:inherit;font-weight:600;min-width:32px;height:32px;padding:0 9px;cursor:pointer}.ts-zoom button:disabled{opacity:.42;cursor:default}.ts-zoom span{min-width:30px;text-align:center;font-variant-numeric:tabular-nums;color:var(--muted)}.ts-zoom button:focus-visible,.ts-pan:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.ts-limits{margin:7px 0 0;color:var(--muted);font-size:12px}.ts-plot{position:relative}.ts-chart svg{cursor:default}.ts-crosshair{stroke:var(--muted);stroke-width:1;stroke-dasharray:4 4;vector-effect:non-scaling-stroke;pointer-events:none}.ts-hover-time{position:absolute;bottom:2px;transform:translateX(-50%);background:var(--bg);border:1px solid var(--line);border-radius:3px;padding:1px 5px;color:var(--ink);font-size:12px;white-space:nowrap;pointer-events:none;font-variant-numeric:tabular-nums}.ts-pan{display:block;width:calc(100% - 54px);margin:12px 0 0 54px;accent-color:var(--accent)}\n.ts-point{fill:var(--accent);stroke:#FFFEFC;stroke-width:1.5;vector-effect:non-scaling-stroke}\n.ts-overview{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(320px,.9fr);gap:60px;padding:38px 0 46px;border-bottom:1px solid var(--line)}.ts-label,.ts-details dt{color:var(--muted);font-size:13px;font-weight:600}.ts-label{margin:0 0 8px}.ts-value{display:flex;align-items:baseline;gap:8px;font-size:clamp(76px,10vw,122px);line-height:1;letter-spacing:-.075em;font-weight:600;font-variant-numeric:tabular-nums}.ts-value small{font-size:26px;letter-spacing:0;color:var(--muted);font-weight:400}.ts-muted{color:var(--muted);font-size:13px;margin:10px 0 0}.ts-details{padding-top:4px}.ts-connection{display:flex;align-items:center;gap:10px;font-size:18px;font-weight:650}.ts-connection i{width:10px;height:10px;border-radius:50%;background:currentColor}.ts-fresh,.ts-ok{color:var(--good)}.ts-stale,.ts-warn,.ts-offline{color:var(--warn)}.ts-disconnected,.ts-alarm,.ts-fault{color:var(--danger)}.ts-pending,.ts-unknown{color:var(--muted)}.ts-details dl{margin:24px 0 0}.ts-details dl div{display:flex;justify-content:space-between;gap:18px;border-top:1px solid var(--line);padding:16px 0}.ts-details dd{margin:0;font-weight:650;text-align:right}.ts-details details{border-top:1px solid var(--line);padding-top:13px;color:var(--muted);font-size:12px}.ts-details summary{cursor:pointer;width:max-content}\n.ts-section{padding:42px 0 0}.ts-section+.ts-section{border-top:1px solid var(--line);margin-top:40px}.ts-section h2{font-size:22px;letter-spacing:-.025em;margin:0}.ts-section-head label{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px;font-weight:600}.ts-section select{background:#FFFEFC;border:1px solid var(--line);border-radius:7px;padding:9px 12px;color:var(--ink);font:inherit;cursor:pointer}.ts-stats{display:grid;grid-template-columns:repeat(4,1fr);border-block:1px solid var(--line);margin:25px 0}.ts-stats>div{padding:18px 18px 18px 0;display:flex;flex-direction:column;gap:4px}.ts-stats>div+div{border-left:1px solid var(--line);padding-left:20px}.ts-stats span,.ts-stats small{color:var(--muted);font-size:12px}.ts-stats strong{font-size:25px;letter-spacing:-.035em;font-variant-numeric:tabular-nums}.ts-stats strong small{font-size:14px;font-weight:400}.ts-chart-title{display:flex;justify-content:space-between;gap:20px;font-size:13px}.ts-chart-title span{color:var(--muted)}.ts-chart{margin-top:10px}.ts-chart svg{display:block;width:100%;height:300px;overflow:visible}.ts-grid{stroke:var(--line);stroke-width:1}.ts-limit{stroke:var(--warn);stroke-width:1.5;stroke-dasharray:5 5}.ts-line{fill:none;stroke:var(--accent);stroke-width:2;vector-effect:non-scaling-stroke}.ts-axis{fill:var(--muted);font:12px -apple-system,BlinkMacSystemFont,\"Segoe UI\",sans-serif}.ts-axis-dates{display:flex;justify-content:space-between;padding-left:54px;color:var(--muted);font-size:12px}.ts-note{margin-top:18px}.ts-empty{padding:38px 0;color:var(--muted);font-size:14px}.ts-table{overflow-x:auto;margin-top:22px}.ts-table table{width:100%;border-collapse:collapse;font-size:13px}.ts-table th{text-align:left;color:var(--muted);font-weight:600;padding:12px 10px 12px 0;border-bottom:1px solid var(--line);white-space:nowrap}.ts-table td{padding:14px 10px 14px 0;border-bottom:1px solid var(--line);white-space:nowrap}.ts-table td:first-child{font-weight:650}\n@media(max-width:700px){.ts-app{padding:28px 18px 60px}.ts-head{align-items:start}.ts-head h1{font-size:29px}.ts-controls{gap:6px}.ts-toggle button{padding:5px 7px;min-width:30px}.ts-overview{grid-template-columns:1fr;gap:26px;padding:30px 0}.ts-value{font-size:86px}.ts-section-head{align-items:start;flex-direction:column;gap:16px}.ts-stats{grid-template-columns:repeat(2,1fr)}.ts-stats>div:nth-child(3){border-left:0;padding-left:0;border-top:1px solid var(--line)}.ts-stats>div:nth-child(4){border-top:1px solid var(--line)}.ts-chart-title{flex-direction:column;gap:3px}.ts-chart svg{height:240px}.ts-axis{font-size:24px}.ts-table{overflow:visible}.ts-table table,.ts-table tbody{display:block;width:100%}.ts-table thead{display:none}.ts-table tr{display:grid;grid-template-columns:1fr 1fr;grid-template-areas:'kind duration' 'started ended' 'peak peak';gap:13px 12px;padding:19px 0;border-bottom:1px solid var(--line)}.ts-table td{display:block;border:0;padding:0;white-space:normal}.ts-table td:nth-child(1){grid-area:kind}.ts-table td:nth-child(2){grid-area:started}.ts-table td:nth-child(3){grid-area:ended}.ts-table td:nth-child(4){grid-area:peak}.ts-table td:nth-child(5){grid-area:duration;text-align:right}.ts-table td.ts-no-peak{display:none}.ts-table td[data-label]:not(:nth-child(5)):before{content:attr(data-label);display:block;color:var(--muted);font-size:11px;font-weight:400;margin-bottom:3px}}\n@media(max-width:390px){.ts-head{flex-direction:column;gap:16px}.ts-value{font-size:72px}}\n</style>",
+    "x": 2150,
+    "y": 740,
+    "wires": [
+      [
+        "ts_v2_router"
+      ]
+    ]
+  },
+  {
+    "id": "ts_v2_router",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Route dashboard v2 requests",
+    "func": "if (msg.topic === 'dashboard-init') return [\n  {payload:null},{payload:null},{payload:null},null,\n  {topic:'temperature-unit',payload:flow.get('temperatureUnit') || 'F'},\n  {topic:'history-range',payload:flow.get('historyRange') || '24h'}\n];\nif (msg.topic === 'history-range') return [{topic:'history-range',payload:msg.payload},null,null,null,null,null];\nif (msg.topic === 'temperature-unit') return [null,null,null,{topic:'temperature-unit',payload:msg.payload},null,null];\nreturn null;",
+    "outputs": 6,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1850,
+    "y": 760,
+    "wires": [
+      [
+        "39eccacdf6c6005d"
+      ],
+      [
+        "71e5c4a0f8b25013"
+      ],
+      [
+        "71e5c4a0f8b25006"
+      ],
+      [
+        "71e5c4a0f8b25011"
+      ],
+      [
+        "ts_v2_widget"
+      ],
+      [
+        "ts_v2_widget"
+      ]
+    ]
+  },
+  {
+    "id": "ts_v2_live",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Dashboard v2 live reading",
+    "func": "const d=msg.reading;if (!d) return null;\nreturn {topic:'live',payload:{temp_c:d.temp_c,status:d.status,low_c:d.limits_c?.[0],\n high_c:d.limits_c?.[1],ts:d.ts,rssi:d.rssi,seq:d.seq,dropped:d.dropped,uptime_s:d.uptime_s}};",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1850,
+    "y": 780,
+    "wires": [
+      [
+        "ts_v2_widget"
+      ]
+    ]
+  },
+  {
+    "id": "ts_v2_stored",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Dashboard v2 stored reading",
+    "func": "const r=msg.payload?.[0];if(!r)return null;\nreturn {topic:'live',payload:{temp_c:r.status==='fault'?null:r.temp_c,status:r.status,low_c:r.low_c,\n high_c:r.high_c,ts:r.ts,rssi:r.rssi,seq:r.seq,dropped:r.dropped,uptime_s:r.uptime_s}};",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1850,
+    "y": 800,
+    "wires": [
+      [
+        "ts_v2_widget"
+      ]
+    ]
+  },
+  {
+    "id": "ts_v2_connection",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Dashboard v2 connection",
+    "func": "return {topic:'connection',payload:msg.payload?.[0]||null};",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1850,
+    "y": 820,
+    "wires": [
+      [
+        "ts_v2_widget"
+      ]
+    ]
+  },
+  {
+    "id": "ts_v2_range",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Dashboard v2 selected range",
+    "func": "return {topic:'history-range',payload:msg.historyRange};",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1850,
+    "y": 840,
+    "wires": [
+      [
+        "ts_v2_widget"
+      ]
+    ]
+  },
+  {
+    "id": "ts_v2_points",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Dashboard v2 chart points",
+    "func": "return {topic:'history',payload:(msg.payload||[]).map(r=>({ts_ms:r.ts_ms,temp_c:r.temp_c,segment:r.segment}))};",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1850,
+    "y": 860,
+    "wires": [
+      [
+        "ts_v2_widget"
+      ]
+    ]
+  },
+  {
+    "id": "ts_v2_stats_format",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Dashboard v2 summary",
+    "func": "return {topic:'stats',payload:msg.payload?.[0]||{samples:0,within_count:0,min_c:null,max_c:null,avg_c:null}};",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1850,
+    "y": 880,
+    "wires": [
+      [
+        "ts_v2_widget"
+      ]
+    ]
+  },
+  {
+    "id": "ts_v2_events",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Dashboard v2 events",
+    "func": "return {topic:'events',payload:msg.payload||[]};",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1850,
+    "y": 900,
+    "wires": [
+      [
+        "ts_v2_widget"
+      ]
+    ]
+  },
+  {
+    "id": "ts_v2_chart_sql",
+    "type": "sqlite",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Read dashboard v2 chart",
+    "mydb": "6838c7b04898a9d7",
+    "sqlquery": "prepared",
+    "sql": "\nWITH base AS (\n SELECT id,CAST(strftime('%s',COALESCE(sample_ts,received_ts)) AS INTEGER)*1000 AS ts_ms,temp_c\n FROM readings WHERE device_id='ts-01' AND temp_c IS NOT NULL AND sim=0 AND ($since IS NULL OR julianday(COALESCE(sample_ts,received_ts)) >= julianday($since))), intervals AS (\n SELECT *,ts_ms-LAG(ts_ms) OVER (ORDER BY ts_ms,id) AS prev_gap,\n LEAD(ts_ms) OVER (ORDER BY ts_ms,id)-ts_ms AS next_gap FROM base\n), cadence AS (\n SELECT *,CASE WHEN prev_gap IS NULL THEN next_gap WHEN next_gap IS NULL THEN prev_gap\n ELSE MIN(prev_gap,next_gap) END AS local_gap FROM intervals\n), gaps AS (\n SELECT *,CASE WHEN prev_gap>MIN(1200000,MAX(60000,2*local_gap)) THEN 1 ELSE 0 END AS gap_start FROM cadence\n), segments AS (\n SELECT *,SUM(gap_start) OVER (ORDER BY ts_ms,id) AS segment FROM gaps\n), buckets AS (\n SELECT *,NTILE(300) OVER (ORDER BY ts_ms,id) AS bucket FROM segments\n), ranked AS (\n SELECT *,ROW_NUMBER() OVER (PARTITION BY bucket ORDER BY ts_ms,id) AS first_n,\n ROW_NUMBER() OVER (PARTITION BY bucket ORDER BY ts_ms DESC,id DESC) AS last_n,\n ROW_NUMBER() OVER (PARTITION BY bucket ORDER BY temp_c,id) AS min_n,\n ROW_NUMBER() OVER (PARTITION BY bucket ORDER BY temp_c DESC,id DESC) AS max_n FROM buckets\n)\nSELECT ts_ms,temp_c,segment FROM ranked\nWHERE first_n=1 OR last_n=1 OR min_n=1 OR max_n=1 ORDER BY ts_ms,id",
+    "x": 1650,
+    "y": 920,
+    "wires": [
+      [
+        "ts_v2_points"
+      ]
+    ]
+  },
+  {
+    "id": "ts_v2_stats_sql",
+    "type": "sqlite",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Read dashboard v2 statistics",
+    "mydb": "6838c7b04898a9d7",
+    "sqlquery": "prepared",
+    "sql": "\nSELECT COUNT(*) AS samples,MIN(temp_c) AS min_c,MAX(temp_c) AS max_c,AVG(temp_c) AS avg_c,\nSUM(CASE WHEN temp_c>=low_c AND temp_c<high_c THEN 1 ELSE 0 END) AS within_count\nFROM readings WHERE device_id='ts-01' AND temp_c IS NOT NULL AND sim=0 AND ($since IS NULL OR julianday(COALESCE(sample_ts,received_ts)) >= julianday($since))",
+    "x": 1650,
+    "y": 940,
+    "wires": [
+      [
+        "ts_v2_stats_format"
       ]
     ]
   }
