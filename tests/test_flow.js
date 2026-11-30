@@ -182,6 +182,10 @@ view.stats = {samples: 4, within_count: 3};
 assert.equal(component.computed.within.call(view), '75%');
 view.range = '24h';
 assert.equal(component.computed.chartDomain.call(view)[0], view.now - 86400000);
+view.history = [{ts_ms: view.now - 3060000}, {ts_ms: view.now}];
+const zoomed = component.computed.chartDomain.call(view);
+assert.ok(zoomed[1] - zoomed[0] < 3600000);
+assert.ok(zoomed[0] < view.history[0].ts_ms && zoomed[1] > view.now);
 view.history = [{ts_ms: 1, temp_c: 20, segment: 0}, {ts_ms: 2, temp_c: 21, segment: 0},
   {ts_ms: 60003, temp_c: 22, segment: 1}];
 view.chartDomain = [1, 60003];
