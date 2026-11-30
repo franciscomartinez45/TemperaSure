@@ -72,6 +72,54 @@ class HistoryTest(unittest.TestCase):
             [("offline", 180)],
         )
 
+    def test_dashboard_state_keeps_last_connected_time(self):
+        save_state = next(n["sql"] for n in FLOW
+                          if n.get("name") == "Save dashboard connection state")
+        for state, minute in [("online", 1), ("offline", 2)]:
+            self.db.execute(
+                save_state,
+                {"device": "ts-01", "state": state,
+                 "when": f"2026-11-19T00:{minute:02d}:00Z"},
+            )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT state,last_connected_ts FROM dashboard_connection_state "
+                "WHERE device_id='ts-01'"
+            ).fetchone(),
+            ("offline", "2026-11-19T00:01:00Z"),
+        )
+        self.db.execute(
+            save_state,
+            {"device": "ts-01", "state": "online",
+             "when": "2026-11-19T00:05:00Z"},
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT state,changed_ts,last_connected_ts "
+                "FROM dashboard_connection_state WHERE device_id='ts-01'"
+            ).fetchone(),
+            ("online", "2026-11-19T00:05:00Z", "2026-11-19T00:05:00Z"),
+        )
+
+    def test_dashboard_state_migrates_existing_connection(self):
+        self.db.execute("DROP TABLE dashboard_connection_state")
+        self.db.execute(
+            "INSERT INTO connection_state(device_id,state,changed_ts) "
+            "VALUES('ts-01','offline','2026-11-19T00:10:00Z')"
+        )
+        self.db.execute(
+            "INSERT INTO alarm_events(device_id,kind,start_ts,end_ts) "
+            "VALUES('ts-01','offline','2026-11-19T00:05:00Z','2026-11-19T00:08:00Z')"
+        )
+        self.db.executescript((ROOT / "nodered/schema.sql").read_text())
+        self.assertEqual(
+            self.db.execute(
+                "SELECT state,last_connected_ts FROM dashboard_connection_state "
+                "WHERE device_id='ts-01'"
+            ).fetchone(),
+            ("offline", "2026-11-19T00:08:00Z"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

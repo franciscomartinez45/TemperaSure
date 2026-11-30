@@ -12,8 +12,8 @@
     ],
     "showPathInSidebar": false,
     "headerContent": "page",
-    "navigationStyle": "default",
-    "titleBarStyle": "default",
+    "navigationStyle": "none",
+    "titleBarStyle": "fixed",
     "showReconnectNotification": true,
     "notificationDisplayTime": 1,
     "showDisconnectNotification": true,
@@ -122,7 +122,7 @@
         "cols": 12
       }
     ],
-    "order": 3,
+    "order": 4,
     "className": "",
     "visible": "true",
     "disabled": "false"
@@ -130,11 +130,11 @@
   {
     "id": "7e5a0c1d2e3b0013",
     "type": "ui-group",
-    "name": "Box ts-01",
+    "name": "Version 1.0",
     "page": "7e5a0c1d2e3b0012",
     "width": 6,
     "height": 1,
-    "order": 1,
+    "order": 3,
     "showTitle": true,
     "className": "",
     "visible": "true",
@@ -148,8 +148,22 @@
     "page": "7e5a0c1d2e3b0012",
     "width": 6,
     "height": 1,
-    "order": 2,
+    "order": 3,
     "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "71e5c4a0f8b25001",
+    "type": "ui-group",
+    "name": "Device connection",
+    "page": "7e5a0c1d2e3b0012",
+    "width": 12,
+    "height": 1,
+    "order": 1,
+    "showTitle": false,
     "className": "",
     "visible": "true",
     "disabled": "false",
@@ -219,7 +233,7 @@
     "type": "function",
     "z": "7e5a0c1d2e3b0001",
     "name": "split reading",
-    "func": "// One TemperaSure reading -> one value per dashboard widget.\n// msg.payload = {\"device_id\":\"ts-01\",\"seq\":12,\"ts\":\"2026-11-16T18:04:00Z\",\"temp_c\":22.40,\"status\":\"ok\",\n//                \"limits_c\":[20.0,26.6667],\"buffered\":false,\"sim\":false,\"rssi\":-61,\"uptime_s\":420}\nconst d = msg.reading;\nif (typeof d !== 'object' || d === null) return null;\n\n// Lost-message check: seq should go up by exactly 1. A smaller seq means the device rebooted.\nconst lastSeq = context.get('lastSeq');\nlet lost = context.get('lost') || 0;\nif (typeof lastSeq === 'number' && d.seq > lastSeq + 1) lost += d.seq - lastSeq - 1;\ncontext.set('lastSeq', d.seq);\ncontext.set('lost', lost);\n\n// The device sends Celsius (sensor units, Progress Report schema); people see Fahrenheit.\nconst toF = (c) => Math.round((c * 9 / 5 + 32) * 10) / 10;\nconst sim = d.sim ? ' (SIM: knob, not the sensor)' : '';\nconst limits = Array.isArray(d.limits_c) ? `${toF(d.limits_c[0])}-${toF(d.limits_c[1])} °F` : '?';\nconst words = {\n    ok: 'OK',\n    warn: 'WARNING: near a limit',\n    alarm: 'ALARM: outside the limits',\n    fault: 'FAULT: no sensor reading',\n};\nconst when = d.ts ? new Date(d.ts).toLocaleString() : 'device clock not set';\n\n// temp_c is null when there is no reading (status \"fault\"): send nothing to the gauge and chart.\nconst temp   = typeof d.temp_c === 'number' ? { topic: 'Temperature (°F)', payload: toF(d.temp_c) } : null;\nif (temp && Array.isArray(d.limits_c)) {\n    const lo = toF(d.limits_c[0]), hi = toF(d.limits_c[1]);\n    temp.ui_update = { min: 60, max: 90, segments: [\n        {from: 60, color: '#f44336'}, {from: lo, color: '#ff9800'},\n        {from: Math.round((lo + 1.8) * 10) / 10, color: '#4caf50'},\n        {from: Math.round((hi - 1) * 10) / 10, color: '#ff9800'},\n        {from: hi, color: '#f44336'}\n    ] };\n}\nconst status = { payload: `${words[d.status] || d.status} | limits ${limits}${sim}` };\nconst info   = { payload: `seq ${d.seq} | ${when} | RSSI ${d.rssi} dBm | up ${d.uptime_s} s | lost ${lost} | device dropped ${d.dropped || 0}` };\n\nreturn [temp, status, info, null];\n",
+    "func": "// One TemperaSure reading -> dashboard values converted from canonical Celsius.\n// msg.reading.temp_c and the stored database values always remain Celsius.\nconst d = msg.reading;\nif (typeof d !== 'object' || d === null) return null;\n\nlet lost = context.get('lost') || 0;\nif (!msg.fromStored) {\n    const lastSeq = context.get('lastSeq');\n    if (typeof lastSeq === 'number' && d.seq > lastSeq + 1) lost += d.seq - lastSeq - 1;\n    context.set('lastSeq', d.seq);\n    context.set('lost', lost);\n}\n\nconst unit = flow.get('temperatureUnit') || 'F';\nif (unit !== 'F' && unit !== 'C') {\n    node.error(`Unsupported temperature unit: ${unit}`, msg);\n    return null;\n}\nif (typeof d.temp_c === 'number' && Number.isFinite(d.temp_c)) flow.set('lastKnownTempC', d.temp_c);\nif (Array.isArray(d.limits_c)) flow.set('latestLimitsC', d.limits_c);\nconst round1 = (value) => Math.round(value * 10) / 10;\nconst toF = (c) => round1(c * 9 / 5 + 32);\nconst fromF = (f) => round1((f - 32) * 5 / 9);\nconst display = unit === 'C' ? round1 : toF;\nconst displayFromF = unit === 'C' ? fromF : (value) => value;\nconst symbol = `°${unit}`;\nconst minF = 60, maxF = 90;\nconst sim = d.sim ? ' (SIM: knob, not the sensor)' : '';\nconst limits = Array.isArray(d.limits_c)\n    ? `${display(d.limits_c[0]).toFixed(1)}-${display(d.limits_c[1]).toFixed(1)} ${symbol}` : '?';\nconst words = {\n    ok: 'OK',\n    warn: 'WARNING: near a limit',\n    alarm: 'ALARM: outside the limits',\n    fault: 'FAULT: no sensor reading',\n};\nconst when = d.ts ? new Date(d.ts).toLocaleString() : 'device clock not set';\n\n// A fault can have no temperature; keep the gauge at its last measured value.\nconst temp = typeof d.temp_c === 'number' ? {\n    topic: `Temperature (${symbol})`,\n    payload: display(d.temp_c),\n    ui_update: {\n        units: symbol,\n        min: displayFromF(minF),\n        max: displayFromF(maxF),\n        ...(Array.isArray(d.limits_c) ? (() => {\n            const lowF = toF(d.limits_c[0]), highF = toF(d.limits_c[1]);\n            return {segments: [\n                {from: displayFromF(minF), color: '#f44336'},\n                {from: displayFromF(lowF), color: '#ff9800'},\n                {from: displayFromF(lowF + 1.8), color: '#4caf50'},\n                {from: displayFromF(highF - 1), color: '#ff9800'},\n                {from: displayFromF(highF), color: '#f44336'}\n            ]};\n        })() : {})\n    }\n} : null;\nconst status = {payload: `${words[d.status] || d.status} | limits ${limits}${sim}`};\nconst info = {payload: `seq ${d.seq} | ${when} | RSSI ${d.rssi} dBm | up ${d.uptime_s} s | lost ${lost} | device dropped ${d.dropped || 0}`};\n\nreturn [temp, status, info, null];\n",
     "outputs": 4,
     "timeout": 0,
     "noerr": 0,
@@ -227,7 +241,7 @@
     "finalize": "",
     "libs": [],
     "outputLabels": [
-      "temp °F",
+      "temperature",
       "box status",
       "info",
       "alert"
@@ -253,7 +267,7 @@
     "z": "7e5a0c1d2e3b0001",
     "name": "Temperature gauge",
     "group": "7e5a0c1d2e3b0013",
-    "order": 2,
+    "order": 3,
     "width": 6,
     "height": 3,
     "gtype": "gauge-half",
@@ -288,7 +302,7 @@
       }
     ],
     "min": 60,
-    "max": 85,
+    "max": 90,
     "sizeThickness": 16,
     "sizeGap": 4,
     "sizeKeyThickness": 8,
@@ -324,6 +338,28 @@
     "x": 650,
     "y": 180,
     "wires": []
+  },
+  {
+    "id": "71e5c4a0f8b25010",
+    "type": "ui-template",
+    "z": "7e5a0c1d2e3b0001",
+    "ui": "a5f0c1d2e3b40010",
+    "name": "Header temperature unit toggle",
+    "templateScope": "widget:ui",
+    "order": 1,
+    "width": 0,
+    "height": 0,
+    "storeOutMessages": true,
+    "passthru": false,
+    "resendOnRefresh": true,
+    "format": "<template><div class=\"temp-unit-control\" role=\"group\" aria-label=\"Temperature units\"><span :class=\"{'temp-unit-control__active': msg?.payload !== 'C'}\">°F</span><label class=\"temp-unit-control__switch\"><input type=\"checkbox\" role=\"switch\" aria-label=\"Temperature units\" :checked=\"msg?.payload === 'C'\" @change=\"send({topic:'temperature-unit',payload:$event.target.checked?'C':'F'})\"><span class=\"temp-unit-control__track\"></span></label><span :class=\"{'temp-unit-control__active': msg?.payload === 'C'}\">°C</span></div></template><style>.temp-unit-control{position:fixed;top:21px;right:24px;z-index:1100;display:flex;align-items:center;gap:8px;height:22px;white-space:nowrap;color:#fff;font-size:14px}.temp-unit-control>span{opacity:.65;font-weight:500}.temp-unit-control>span.temp-unit-control__active{opacity:1;font-weight:700}.temp-unit-control__switch{position:relative;display:inline-flex;width:38px;height:22px;cursor:pointer}.temp-unit-control__switch input{position:absolute;width:1px;height:1px;opacity:0}.temp-unit-control__track{position:absolute;inset:0;border-radius:12px;background:rgba(255,255,255,.35);transition:background .15s}.temp-unit-control__track:before{content:'';position:absolute;left:2px;top:2px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .15s}.temp-unit-control__switch input:checked+.temp-unit-control__track{background:rgba(255,255,255,.6)}.temp-unit-control__switch input:checked+.temp-unit-control__track:before{transform:translateX(16px)}.temp-unit-control__switch input:focus-visible+.temp-unit-control__track{outline:2px solid currentColor;outline-offset:3px}</style>",
+    "x": 400,
+    "y": 220,
+    "wires": [
+      [
+        "71e5c4a0f8b25011"
+      ]
+    ]
   },
   {
     "id": "7e5a0c1d2e3b0108",
@@ -386,7 +422,7 @@
     "z": "7e5a0c1d2e3b0001",
     "group": "7e5a0c1d2e3b0014",
     "name": "Temperature chart",
-    "label": "Temperature (°F)",
+    "label": "Temperature history",
     "order": 2,
     "chartType": "line",
     "category": "topic",
@@ -400,7 +436,7 @@
     "xmin": "",
     "xmax": "",
     "yAxisLabel": "",
-    "yAxisProperty": "temp_f",
+    "yAxisProperty": "value",
     "yAxisPropertyType": "property",
     "ymin": "",
     "ymax": "",
@@ -409,7 +445,7 @@
     "stackSeries": false,
     "pointShape": "circle",
     "pointRadius": 3,
-    "showLegend": false,
+    "showLegend": true,
     "removeOlder": 0,
     "removeOlderUnit": "86400",
     "removeOlderPoints": "",
@@ -459,34 +495,9 @@
     "y": 320,
     "wires": [
       [
-        "7e5a0c1d2e3b010b",
         "0860f52cdd0d8e81"
       ]
     ]
-  },
-  {
-    "id": "7e5a0c1d2e3b010b",
-    "type": "ui-text",
-    "z": "7e5a0c1d2e3b0001",
-    "group": "7e5a0c1d2e3b0013",
-    "order": 3,
-    "width": 6,
-    "height": 1,
-    "name": "Connection text",
-    "label": "Connection",
-    "format": "{{msg.payload}}",
-    "layout": "row-spread",
-    "style": false,
-    "font": "",
-    "fontSize": 16,
-    "color": "#717171",
-    "wrapText": false,
-    "className": "",
-    "value": "payload",
-    "valueType": "msg",
-    "x": 400,
-    "y": 300,
-    "wires": []
   },
   {
     "id": "7e5a0c1d2e3b010d",
@@ -576,7 +587,9 @@
     "x": 580,
     "y": 520,
     "wires": [
-      []
+      [
+        "71e5c4a0f8b25003"
+      ]
     ]
   },
   {
@@ -804,7 +817,7 @@
     "name": "Read selected temperature history",
     "mydb": "6838c7b04898a9d7",
     "sqlquery": "prepared",
-    "sql": "SELECT CAST(strftime('%s',COALESCE(sample_ts,received_ts)) AS INTEGER)*1000 AS ts_ms, ROUND(temp_c*9/5+32,1) AS temp_f FROM readings WHERE device_id='ts-01' AND temp_c IS NOT NULL AND sim=0 AND ($since IS NULL OR julianday(COALESCE(sample_ts,received_ts)) >= julianday($since)) ORDER BY ts_ms ASC",
+    "sql": "SELECT CAST(strftime('%s',COALESCE(sample_ts,received_ts)) AS INTEGER)*1000 AS ts_ms, temp_c FROM readings WHERE device_id='ts-01' AND temp_c IS NOT NULL AND sim=0 AND ($since IS NULL OR julianday(COALESCE(sample_ts,received_ts)) >= julianday($since)) ORDER BY ts_ms ASC",
     "x": 1490,
     "y": 300,
     "wires": [
@@ -818,7 +831,7 @@
     "type": "function",
     "z": "7e5a0c1d2e3b0001",
     "name": "Format saved chart",
-    "func": "return {action:'replace',topic:'Temperature (F)',payload:msg.payload};",
+    "func": "const unit = flow.get('temperatureUnit') || 'F';\nconst toF = (c) => Math.round((c * 9 / 5 + 32) * 10) / 10;\nconst value = (unit === 'C' ? (c) => Math.round(c * 10) / 10 : toF);\nreturn {\n    action: 'replace',\n    topic: `Temperature (°${unit})`,\n    payload: (msg.payload || []).map(row => ({ts_ms: row.ts_ms, value: value(row.temp_c)}))\n};",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,
@@ -854,7 +867,7 @@
     "type": "function",
     "z": "7e5a0c1d2e3b0001",
     "name": "Format event history",
-    "func": "\nmsg.payload=(msg.payload || []).map(e=>({\n kind:e.kind.toUpperCase(), start:e.start_ts.replace('T',' ').replace('Z',' UTC'),\n end:e.end_ts ? e.end_ts.replace('T',' ').replace('Z',' UTC') : 'ACTIVE',\n peak:e.peak_temp_c == null ? '-' : (e.peak_temp_c*9/5+32).toFixed(1)+' F',\n duration:e.duration_s == null ? '-' : Math.round(e.duration_s/60)+' min'\n}));\nreturn msg;\n",
+    "func": "const unit = flow.get('temperatureUnit') || 'F';\nconst toF = (c) => Math.round((c * 9 / 5 + 32) * 10) / 10;\nconst display = unit === 'C' ? (c) => Math.round(c * 10) / 10 : toF;\nmsg.payload = (msg.payload || []).map(e => ({\n    kind: e.kind.toUpperCase(),\n    start: e.start_ts.replace('T', ' ').replace('Z', ' UTC'),\n    end: e.end_ts ? e.end_ts.replace('T', ' ').replace('Z', ' UTC') : 'ACTIVE',\n    peak: e.peak_temp_c == null ? '-' : `${display(e.peak_temp_c).toFixed(1)} °${unit}`,\n    duration: e.duration_s == null ? '-' : `${Math.round(e.duration_s / 60)} min`\n}));\nreturn msg;\n",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,
@@ -875,9 +888,13 @@
     "z": "7e5a0c1d2e3b0001",
     "name": "Saved alarm history",
     "group": "7e5a0c1d2e3b0014",
+    "templateScope": "local",
     "order": 3,
     "width": 6,
     "height": 4,
+    "storeOutMessages": true,
+    "passthru": true,
+    "resendOnRefresh": true,
     "format": "<template><div style=\"overflow:auto\"><table style=\"width:100%;text-align:left\"><thead><tr><th>Event</th><th>Start</th><th>End</th><th>Peak</th><th>Duration</th></tr></thead><tbody><tr v-for=\"(row,i) in (msg?.payload || [])\" :key=\"i\"><td>{{row.kind}}</td><td>{{row.start}}</td><td>{{row.end}}</td><td>{{row.peak}}</td><td>{{row.duration}}</td></tr></tbody></table></div></template>",
     "x": 1870,
     "y": 350,
@@ -1035,9 +1052,7 @@
         "4e0e1a9795099c3d",
         "7e5a0c1d2e3b010e"
       ],
-      [
-        "7e5a0c1d2e3b010b"
-      ]
+      []
     ]
   },
   {
@@ -1052,7 +1067,10 @@
       "333d5be590a6484b",
       "2f2b8c89e4a478be",
       "b6c3d164d6b6d97e",
-      "9a0ab69f17998081"
+      "9a0ab69f17998081",
+      "71e5c4a0f8b25004",
+      "71e5c4a0f8b25006",
+      "71e5c4a0f8b25008"
     ],
     "uncaught": false,
     "x": 780,
@@ -1107,7 +1125,8 @@
         "731df8a5a7747465",
         "7e5a0c1d2e3b0105",
         "39eccacdf6c6005d",
-        "6d84a3d48191955e"
+        "6d84a3d48191955e",
+        "71e5c4a0f8b25006"
       ]
     ]
   },
@@ -1128,7 +1147,8 @@
     "wires": [
       [
         "40a38bc034ee0441",
-        "39eccacdf6c6005d"
+        "39eccacdf6c6005d",
+        "71e5c4a0f8b25008"
       ]
     ]
   },
@@ -1169,6 +1189,247 @@
     "wires": [
       [
         "333d5be590a6484b"
+      ]
+    ]
+  },
+  {
+    "id": "71e5c4a0f8b25002",
+    "type": "ui-template",
+    "z": "7e5a0c1d2e3b0001",
+    "group": "71e5c4a0f8b25001",
+    "name": "Connection status banner",
+    "templateScope": "local",
+    "order": 1,
+    "width": 12,
+    "height": 2,
+    "storeOutMessages": true,
+    "passthru": true,
+    "resendOnRefresh": true,
+    "format": "<template><section class=\"connection-banner\" :class=\"'connection-banner--' + (msg?.payload?.level || 'unknown')\" role=\"status\" aria-live=\"polite\"><span class=\"connection-banner__dot\" aria-hidden=\"true\"></span><div class=\"connection-banner__content\"><strong>{{msg?.payload?.title || 'Waiting for first connection'}}</strong><div class=\"connection-banner__details\"><span>Last connected: {{msg?.payload?.lastConnected || 'Not recorded'}}</span><span>Last reading: {{msg?.payload?.lastReading || 'None received'}}</span></div></div></section></template><style>.connection-banner{display:flex;align-items:center;gap:14px;padding:14px 18px;border:1px solid;border-radius:10px;font-size:15px}.connection-banner__dot{width:14px;height:14px;flex:none;border-radius:50%;background:currentColor}.connection-banner__content{display:grid;gap:5px}.connection-banner__details{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:13px}.connection-banner--green{color:#166534;background:#f0fdf4;border-color:#86efac}.connection-banner--yellow{color:#92400e;background:#fffbeb;border-color:#fcd34d}.connection-banner--red{color:#991b1b;background:#fef2f2;border-color:#fca5a5}.connection-banner--unknown{color:#334155;background:#f8fafc;border-color:#cbd5e1}</style>",
+    "x": 660,
+    "y": 40,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "71e5c4a0f8b25003",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Initialize dashboard connection state",
+    "func": "msg.topic = \"CREATE TABLE IF NOT EXISTS dashboard_connection_state (\\n  device_id TEXT PRIMARY KEY,\\n  state TEXT NOT NULL CHECK(state IN ('online','offline')),\\n  changed_ts TEXT NOT NULL,\\n  last_connected_ts TEXT\\n);\\nINSERT OR IGNORE INTO dashboard_connection_state (device_id,state,changed_ts,last_connected_ts)\\nSELECT cs.device_id,cs.state,cs.changed_ts,\\n       CASE WHEN cs.state='online' THEN cs.changed_ts\\n            ELSE (SELECT end_ts FROM alarm_events WHERE device_id=cs.device_id AND kind='offline' AND end_ts IS NOT NULL ORDER BY id DESC LIMIT 1)\\n       END\\nFROM connection_state AS cs;\"; return msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 850,
+    "y": 520,
+    "wires": [
+      [
+        "71e5c4a0f8b25004"
+      ]
+    ]
+  },
+  {
+    "id": "71e5c4a0f8b25004",
+    "type": "sqlite",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Create dashboard connection state",
+    "mydb": "6838c7b04898a9d7",
+    "sqlquery": "batch",
+    "sql": "",
+    "x": 1110,
+    "y": 520,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "71e5c4a0f8b25005",
+    "type": "inject",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Refresh connection banner",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "10",
+    "crontab": "",
+    "once": true,
+    "onceDelay": 4,
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 150,
+    "y": 480,
+    "wires": [
+      [
+        "71e5c4a0f8b25006"
+      ]
+    ]
+  },
+  {
+    "id": "71e5c4a0f8b25006",
+    "type": "sqlite",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Read dashboard connection status",
+    "mydb": "6838c7b04898a9d7",
+    "sqlquery": "fixed",
+    "sql": "SELECT s.state AS mqtt_state, s.last_connected_ts, r.sample_ts, r.received_ts, r.buffered FROM (SELECT 'ts-01' AS device_id) AS d LEFT JOIN dashboard_connection_state AS s ON s.device_id=d.device_id LEFT JOIN readings AS r ON r.id=(SELECT id FROM readings WHERE device_id=d.device_id ORDER BY id DESC LIMIT 1)",
+    "x": 420,
+    "y": 480,
+    "wires": [
+      [
+        "71e5c4a0f8b25007"
+      ]
+    ]
+  },
+  {
+    "id": "71e5c4a0f8b25007",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Format dashboard connection status",
+    "func": "const row = Array.isArray(msg.payload) ? msg.payload[0] : null;\nconst now = Number.isFinite(msg.now) ? msg.now : Date.now();\nconst sampleAt = row && row.sample_ts ? Date.parse(row.sample_ts) : NaN;\nconst receivedAt = row && row.received_ts ? Date.parse(row.received_ts) : NaN;\nconst freshnessAt = Number.isFinite(sampleAt) ? sampleAt :\n  (row && !row.buffered ? receivedAt : NaN);\nconst age = now - freshnessAt;\nconst fresh = Number.isFinite(freshnessAt) && age >= -60000 && age <= 5 * 60 * 1000;\nconst localTime = (value) => {\n  if (!value) return 'Not recorded';\n  const date = new Date(value);\n  return Number.isNaN(date.getTime()) ? 'Unknown' : date.toLocaleString();\n};\nlet level = 'unknown';\nlet title = 'Waiting for first connection';\nif (row && row.mqtt_state === 'online') {\n  level = fresh ? 'green' : 'yellow';\n  title = fresh ? 'Connected · receiving recent data' : 'Connected · no recent data';\n} else if (row && row.mqtt_state === 'offline') {\n  level = fresh ? 'yellow' : 'red';\n  title = fresh ? 'Connection status updating · recent reading received' : 'Disconnected';\n} else if (fresh) {\n  level = 'yellow';\n  title = 'Recent reading received · connection status unknown';\n}\nmsg.payload = {\n  level,\n  title,\n  lastConnected: localTime(row && row.last_connected_ts),\n  lastReading: localTime(row && (row.sample_ts || row.received_ts))\n};\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 700,
+    "y": 480,
+    "wires": [
+      [
+        "71e5c4a0f8b25002"
+      ]
+    ]
+  },
+  {
+    "id": "71e5c4a0f8b25008",
+    "type": "sqlite",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Save dashboard connection state",
+    "mydb": "6838c7b04898a9d7",
+    "sqlquery": "prepared",
+    "sql": "INSERT INTO dashboard_connection_state(device_id,state,changed_ts,last_connected_ts) VALUES($device,$state,$when,CASE WHEN $state='online' THEN $when ELSE NULL END) ON CONFLICT(device_id) DO UPDATE SET state=excluded.state, changed_ts=excluded.changed_ts, last_connected_ts=CASE WHEN excluded.state='online' THEN excluded.changed_ts ELSE dashboard_connection_state.last_connected_ts END",
+    "x": 1450,
+    "y": 480,
+    "wires": [
+      [
+        "71e5c4a0f8b25009"
+      ]
+    ]
+  },
+  {
+    "id": "71e5c4a0f8b25009",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Confirm dashboard connection state",
+    "func": "if (!Array.isArray(msg.payload)) { node.error('SQLite did not confirm the dashboard connection state', msg); return null; } return msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1690,
+    "y": 480,
+    "wires": [
+      [
+        "71e5c4a0f8b25006"
+      ]
+    ]
+  },
+  {
+    "id": "71e5c4a0f8b25011",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Apply temperature unit",
+    "func": "const unit = msg.payload;\nif (unit !== 'F' && unit !== 'C') {\n    node.error(`Unsupported temperature unit: ${unit}`, msg);\n    return null;\n}\nflow.set('temperatureUnit', unit);\nconst round1 = (value) => Math.round(value * 10) / 10;\nconst toF = (c) => round1(c * 9 / 5 + 32);\nconst fromF = (f) => round1((f - 32) * 5 / 9);\nconst display = unit === 'C' ? round1 : toF;\nconst displayFromF = unit === 'C' ? fromF : (value) => value;\nconst limits = flow.get('latestLimitsC') || [20, 26.6667];\nconst lowF = toF(limits[0]), highF = toF(limits[1]);\nreturn [\n    {topic: 'temperature-unit', payload: unit},\n    {topic: 'temperature-unit', payload: unit},\n    {topic: 'temperature-unit', payload: unit},\n    {\n        topic: `Temperature (°${unit})`,\n        payload: Number.isFinite(flow.get('lastKnownTempC')) ? display(flow.get('lastKnownTempC')) : null,\n        ui_update: {\n            units: `°${unit}`,\n            min: displayFromF(60),\n            max: displayFromF(90),\n            segments: [\n                {from: displayFromF(60), color: '#f44336'},\n                {from: displayFromF(lowF), color: '#ff9800'},\n                {from: displayFromF(lowF + 1.8), color: '#4caf50'},\n                {from: displayFromF(highF - 1), color: '#ff9800'},\n                {from: displayFromF(highF), color: '#f44336'}\n            ]\n        }\n    }\n];",
+    "outputs": 4,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 680,
+    "y": 260,
+    "wires": [
+      [
+        "71e5c4a0f8b25010"
+      ],
+      [
+        "39eccacdf6c6005d"
+      ],
+      [
+        "71e5c4a0f8b25013"
+      ],
+      [
+        "7e5a0c1d2e3b0106"
+      ]
+    ]
+  },
+  {
+    "id": "71e5c4a0f8b25012",
+    "type": "inject",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Initialize temperature unit",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": true,
+    "onceDelay": 3,
+    "topic": "temperature-unit",
+    "payload": "F",
+    "payloadType": "str",
+    "x": 400,
+    "y": 260,
+    "wires": [
+      [
+        "71e5c4a0f8b25011"
+      ]
+    ]
+  },
+  {
+    "id": "71e5c4a0f8b25013",
+    "type": "sqlite",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Read latest reading for unit change",
+    "mydb": "6838c7b04898a9d7",
+    "sqlquery": "fixed",
+    "sql": "SELECT r.device_id,r.seq,COALESCE(r.sample_ts,r.received_ts) AS ts,COALESCE(r.temp_c,(SELECT temp_c FROM readings WHERE device_id=r.device_id AND temp_c IS NOT NULL ORDER BY id DESC LIMIT 1)) AS temp_c,r.status,r.low_c,r.high_c,r.buffered,r.sim,r.rssi,r.uptime_s,r.dropped FROM readings AS r WHERE r.device_id='ts-01' ORDER BY r.id DESC LIMIT 1",
+    "x": 950,
+    "y": 260,
+    "wires": [
+      [
+        "71e5c4a0f8b25014"
+      ]
+    ]
+  },
+  {
+    "id": "71e5c4a0f8b25014",
+    "type": "function",
+    "z": "7e5a0c1d2e3b0001",
+    "name": "Format latest reading for display",
+    "func": "const row = Array.isArray(msg.payload) ? msg.payload[0] : null;\nif (!row) return null;\nmsg.fromStored = true;\nmsg.reading = {\n    device_id: row.device_id,\n    seq: row.seq,\n    ts: row.ts,\n    temp_c: row.temp_c,\n    status: row.status,\n    limits_c: [row.low_c, row.high_c],\n    buffered: Boolean(row.buffered),\n    sim: Boolean(row.sim),\n    rssi: row.rssi,\n    uptime_s: row.uptime_s,\n    dropped: row.dropped\n};\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1200,
+    "y": 260,
+    "wires": [
+      [
+        "7e5a0c1d2e3b0105"
       ]
     ]
   }

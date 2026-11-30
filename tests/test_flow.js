@@ -3,12 +3,15 @@ const fs = require('node:fs');
 
 const flow = JSON.parse(fs.readFileSync('nodered/flows.json', 'utf8'));
 const byName = (name) => flow.find((node) => node.name === name);
-const run = (name, msg, envValues = {}, flowValues = {}) => {
+const run = (name, msg, envValues = {}, flowValues = {}, contextValues = {}) => {
   const node = byName(name);
   const execute = new Function('msg', 'node', 'env', 'context', 'flow', node.func);
   return execute(msg, { error: (error) => { throw new Error(error); } },
     { get: (key) => envValues[key] },
-    { get: () => undefined, set: () => {} },
+    {
+      get: (key) => contextValues[key],
+      set: (key, value) => { contextValues[key] = value; },
+    },
     { get: (key) => flowValues[key], set: (key, value) => { flowValues[key] = value; } });
 };
 
@@ -37,8 +40,91 @@ assert.throws(() => run('Confirm Save reading prepared',
   { ...newRoute[0], payload: new Error('disk full') }), /SQLite did not confirm/);
 const widgets = run('split reading', { reading, payload: [] });
 assert.equal(widgets[0].payload, 80.6);
+assert.equal(widgets[0].topic, 'Temperature (°F)');
+assert.equal(widgets[0].ui_update.units, '°F');
 assert.equal(widgets[0].ui_update.segments[4].from, 80);
 assert.match(widgets[2].payload, /device dropped 0/);
+
+const celsiusWidgets = run('split reading', { reading, payload: [] },
+  {}, { temperatureUnit: 'C' });
+assert.equal(celsiusWidgets[0].payload, 27);
+assert.equal(celsiusWidgets[0].topic, 'Temperature (°C)');
+assert.equal(celsiusWidgets[0].ui_update.units, '°C');
+assert.equal(celsiusWidgets[0].ui_update.min, 15.6);
+assert.equal(celsiusWidgets[0].ui_update.max, 32.2);
+assert.match(celsiusWidgets[1].payload, /limits 20.0-26.7 °C/);
+
+const storedReading = run('Format latest reading for display', {
+  payload: [{
+    device_id: 'ts-01', seq: 10, ts: reading.ts, temp_c: 22.4, status: 'ok',
+    low_c: 20, high_c: 26.6667, buffered: 0, sim: 0, rssi: -50,
+    uptime_s: 500, dropped: 0,
+  }],
+});
+assert.equal(storedReading.fromStored, true);
+const storedContext = { lastSeq: 11, lost: 4 };
+run('split reading', storedReading, {}, { temperatureUnit: 'C' }, storedContext);
+assert.deepEqual(storedContext, { lastSeq: 11, lost: 4 });
+
+const unitState = {};
+const unitOutputs = run('Apply temperature unit', { payload: 'C' }, {}, unitState);
+assert.equal(unitState.temperatureUnit, 'C');
+assert.deepEqual(unitOutputs.slice(0, 3).map((msg) => msg.payload), ['C', 'C', 'C']);
+assert.equal(unitOutputs[3].payload, null);
+assert.equal(unitOutputs[3].ui_update.units, '°C');
+assert.equal(unitOutputs[3].ui_update.min, 15.6);
+assert.equal(unitOutputs[3].ui_update.max, 32.2);
+const cachedUnitState = { lastKnownTempC: 27, latestLimitsC: [20, 26.6667] };
+const cachedUnitOutputs = run('Apply temperature unit', { payload: 'C' }, {}, cachedUnitState);
+assert.equal(cachedUnitOutputs[3].payload, 27);
+assert.equal(cachedUnitOutputs[3].ui_update.segments[4].from, 26.7);
+assert.throws(() => run('Apply temperature unit', { payload: 'K' }), /Unsupported temperature unit/);
+
+const chartRows = [{ ts_ms: 1000, temp_c: 0 }, { ts_ms: 2000, temp_c: 22.4 }];
+const chartF = run('Format saved chart', { payload: chartRows });
+assert.equal(chartF.topic, 'Temperature (°F)');
+assert.deepEqual(chartF.payload, [{ ts_ms: 1000, value: 32 }, { ts_ms: 2000, value: 72.3 }]);
+const chartC = run('Format saved chart', { payload: chartRows }, {}, { temperatureUnit: 'C' });
+assert.equal(chartC.topic, 'Temperature (°C)');
+assert.deepEqual(chartC.payload, [{ ts_ms: 1000, value: 0 }, { ts_ms: 2000, value: 22.4 }]);
+
+const event = {
+  kind: 'alarm', start_ts: '2026-11-19T00:00:00Z', end_ts: null,
+  peak_temp_c: 27, duration_s: 60,
+};
+assert.equal(
+  run('Format event history', { payload: [event] }).payload[0].peak,
+  '80.6 °F',
+);
+assert.equal(
+  run('Format event history', { payload: [event] }, {}, { temperatureUnit: 'C' }).payload[0].peak,
+  '27.0 °C',
+);
+
+const now = Date.now();
+const banner = (mqttState, sampleAgeMs, buffered = 0) => run(
+  'Format dashboard connection status',
+  {
+    now,
+    payload: [{
+      mqtt_state: mqttState,
+      last_connected_ts: new Date(now - 60000).toISOString(),
+      sample_ts: Number.isFinite(sampleAgeMs)
+        ? new Date(now - sampleAgeMs).toISOString() : null,
+      received_ts: new Date(now).toISOString(),
+      buffered,
+    }],
+  },
+).payload;
+assert.equal(banner('online', 30000).level, 'green');
+assert.equal(banner('online', 6 * 60000).level, 'yellow');
+assert.equal(banner('offline', 6 * 60000).level, 'red');
+assert.equal(banner('offline', 30000).level, 'yellow');
+assert.equal(banner('online', 6 * 60000, 1).level, 'yellow');
+assert.equal(banner('online', NaN).level, 'green');
+assert.equal(banner('online', NaN, 1).level, 'yellow');
+assert.equal(banner(null, NaN).level, 'yellow');
+assert.equal(run('Format dashboard connection status', { now, payload: [] }).payload.level, 'unknown');
 
 const alarmMail = run('Email on live alarm transition', newRoute[0]);
 assert.equal(alarmMail[0].length, 1);
@@ -58,9 +144,11 @@ assert.equal(run('Refresh saved history',
   { topic: 'history-range', payload: 'invalid' }, {}, rangeState), null);
 const historyQuery = byName('Read selected temperature history').sql;
 assert.match(historyQuery, /\$since IS NULL/);
+assert.match(historyQuery, /temp_c/);
+assert.doesNotMatch(historyQuery, /temp_f/);
 assert.equal(byName('Temperature chart').removeOlder, 0);
 assert.equal(run('Send only if recipient configured', { payload: 'test' }), null);
 assert.equal(run('Send only if recipient configured', { payload: 'test' },
   { ALERT_RECIPIENTS: 'caregiver@example.com' }).to, 'caregiver@example.com');
 
-console.log('Flow functions and ACK/alert paths passed');
+console.log('Flow functions, unit conversions, banner states, ACK and alert paths passed');
