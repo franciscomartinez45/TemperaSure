@@ -72,6 +72,35 @@ class HistoryTest(unittest.TestCase):
             [("offline", 180)],
         )
 
+    def test_dashboard_statistics_and_chart_limit(self):
+        self.add(1, "ok", 22, 1)
+        self.add(2, "alarm", 28, 2)
+        sql = {n.get("name"): n.get("sql") for n in FLOW}
+        stats = self.db.execute(sql["Read dashboard v2 statistics"], {"since": None}).fetchone()
+        self.assertEqual(stats, (2, 22.0, 28.0, 25.0, 1))
+        chart = self.db.execute(sql["Read dashboard v2 chart"], {"since": None}).fetchall()
+        self.assertEqual(len(chart), 2)
+
+    def test_dashboard_decimation_keeps_extremes_and_gaps(self):
+        rows = []
+        for seq in range(1, 1502):
+            minute = seq // 6 + (10 if seq >= 751 else 0)
+            second = (seq % 6) * 10
+            temp = 29.0 if seq == 900 else 18.0 if seq == 1100 else 22.0
+            rows.append(("ts-01", "BOOT", seq,
+                         f"2026-11-19T{minute // 60:02d}:{minute % 60:02d}:{second:02d}Z",
+                         temp, "ok", 20.0, 26.667, 0, 0))
+        self.db.executemany(
+            "INSERT INTO readings(device_id,boot_id,seq,sample_ts,temp_c,status,low_c,high_c,buffered,sim) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            rows,
+        )
+        sql = next(n["sql"] for n in FLOW if n.get("name") == "Read dashboard v2 chart")
+        chart = self.db.execute(sql, {"since": None}).fetchall()
+        self.assertLessEqual(len(chart), 1200)
+        self.assertIn(29.0, [r[1] for r in chart])
+        self.assertIn(18.0, [r[1] for r in chart])
+        self.assertGreater(len({r[2] for r in chart}), 1)
+
     def test_dashboard_state_keeps_last_connected_time(self):
         save_state = next(n["sql"] for n in FLOW
                           if n.get("name") == "Save dashboard connection state")

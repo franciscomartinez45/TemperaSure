@@ -152,3 +152,40 @@ assert.equal(run('Send only if recipient configured', { payload: 'test' },
   { ALERT_RECIPIENTS: 'caregiver@example.com' }).to, 'caregiver@example.com');
 
 console.log('Flow functions, unit conversions, banner states, ACK and alert paths passed');
+
+const dashboardSettings = {temperatureUnit: 'C', historyRange: '72h'};
+const init = run('Route dashboard v2 requests', {topic: 'dashboard-init'}, {}, dashboardSettings);
+assert.equal(init[4].payload, 'C');
+assert.equal(init[5].payload, '72h');
+assert.equal(run('Route dashboard v2 requests', {topic: 'history-range', payload: '7d'})[0].payload, '7d');
+assert.equal(run('Route dashboard v2 requests', {topic: 'temperature-unit', payload: 'F'})[3].payload, 'F');
+assert.equal(run('Dashboard v2 live reading', {reading}).payload.low_c, 20);
+assert.equal(run('Dashboard v2 chart points', {payload: [{ts_ms: 1, temp_c: 20}]}).payload[0].temp_c, 20);
+assert.ok(byName('TemperaSure dashboard v2').format.includes("temperasure-language"));
+assert.equal(run('Dashboard v2 stored reading', {payload: [{status: 'fault', temp_c: 22}]}).payload.temp_c, null);
+
+const script = fs.readFileSync('nodered/dashboard/temperasure.html', 'utf8')
+  .match(/<script>([\s\S]*?)<\/script>/)[1].replace('export default', 'module.exports =');
+const componentModule = {exports: {}};
+new Function('module', script)(componentModule);
+const component = componentModule.exports;
+const view = {...component.data(), ...component.methods, now: Date.parse('2026-11-29T12:00:00Z')};
+assert.equal(component.computed.connectionLevel.call(view), 'pending');
+view.connection = {mqtt_state: 'offline'};
+assert.equal(component.computed.connectionLevel.call(view), 'disconnected');
+view.connection = {mqtt_state: 'online', sample_ts: '2026-11-29T11:50:00Z'};
+assert.equal(component.computed.connectionLevel.call(view), 'stale');
+view.connection.sample_ts = '2026-11-29T11:59:00Z';
+assert.equal(component.computed.connectionLevel.call(view), 'fresh');
+assert.equal(component.computed.within.call(view), '—');
+view.stats = {samples: 4, within_count: 3};
+assert.equal(component.computed.within.call(view), '75%');
+view.range = '24h';
+assert.equal(component.computed.chartDomain.call(view)[0], view.now - 86400000);
+view.history = [{ts_ms: 1, temp_c: 20, segment: 0}, {ts_ms: 2, temp_c: 21, segment: 0},
+  {ts_ms: 60003, temp_c: 22, segment: 1}];
+view.chartDomain = [1, 60003];
+view.y = (v) => v;
+assert.equal(component.computed.paths.call(view).length, 2);
+assert.equal(view.duration({duration_s: 21}), '21 s');
+assert.equal(view.duration({duration_s: 8863 * 60}), '6 d 3 h');
