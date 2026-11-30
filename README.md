@@ -43,7 +43,9 @@ The **384-record RAM ring** continues to queue readings without Wi-Fi or Node-RE
 
 ## Node-RED and Docker
 
-The flow is `nodered/flows.json`. It expects `@flowfuse/node-red-dashboard`, `node-red-node-sqlite` and `node-red-node-email`; the Dockerfile installs all three. SQLite lives at `/data/temperasure.sqlite` inside the existing `node_red_data` volume. The flow initializes `nodered/schema.sql` on deploy, writes readings with a prepared statement, and ACKs only after SQLite returns successfully. Database triggers track alarm and fault starts, ends, peak temperatures and durations; Last Will transitions create offline events. The dashboard reloads the last 24 hours of readings and recent events from SQLite, including after a Node-RED restart. Simulated readings are marked and do not create real alarm history or email.
+The flow is `nodered/flows.json`. It expects `@flowfuse/node-red-dashboard`, `node-red-node-sqlite` and `node-red-node-email`; the Dockerfile installs all three. SQLite lives at `/data/temperasure.sqlite` inside the existing `node_red_data` volume. The flow initializes `nodered/schema.sql` on deploy, writes readings with a prepared statement, and ACKs only after SQLite returns successfully. Database triggers track alarm and fault starts, ends, peak temperatures and durations; Last Will transitions create offline events. The dashboard reloads the last 24 hours of readings and recent events from SQLite, including after a Node-RED restart. Its top connection banner combines MQTT status with reading freshness: green means connected with a sample from the last five minutes, yellow means connected but stale (or a brief status mismatch), red means disconnected with stale data, and gray means status is not yet known. If the device clock is unset, an unbuffered recent reading can use its server receive time; buffered data is not treated as fresh solely because it just arrived. The banner also shows the last connected and last reading times. Simulated readings are marked and do not create real alarm history or email.
+
+The dashboard's temperature-unit toggle sits in the fixed header with °F and °C labels; its position indicates the active units for the live gauge, status limits, chart, and event peak values. Temperatures and alarm thresholds remain stored and evaluated in Celsius; the toggle only converts display values. Email alerts continue to use Fahrenheit. The selection is shared by dashboard viewers and resets to Fahrenheit when Node-RED restarts.
 
 To reuse the existing Lab 5 volume:
 
@@ -59,6 +61,6 @@ To migrate later, move the `node_red_data` volume and this repository to the new
 
 Build both PlatformIO environments. On the physical board, test limit editing, cancel, timeout, reboot persistence, both alarm boundaries, offline operation, reconnect/ACK and queue overflow. In Node-RED, verify duplicate telemetry produces one database row, no ACK is emitted after a failed write, history survives restart, and alarm/fault/offline/recovery each send one email per live transition. Confirm the editor requires the admin password while the local dashboard opens. The 72-hour reliability run is a team-operated validation.
 
-ATECC608A signing, watchdog work and any power-saving design are separate future work. The current project intentionally uses Last Will rather than a no-data timeout.
+ATECC608A signing, watchdog work and any power-saving design are separate future work. Offline history and email continue to rely on MQTT Last Will; the dashboard banner separately marks readings older than five minutes as stale.
 
 **Never commit passwords.** `PROVISION` and `FORGET` change only the board's stored network credentials.

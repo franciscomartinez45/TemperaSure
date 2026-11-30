@@ -38,6 +38,24 @@ CREATE TABLE IF NOT EXISTS connection_state (
   changed_ts TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS dashboard_connection_state (
+  device_id TEXT PRIMARY KEY,
+  state TEXT NOT NULL CHECK(state IN ('online','offline')),
+  changed_ts TEXT NOT NULL,
+  last_connected_ts TEXT
+);
+
+INSERT OR IGNORE INTO dashboard_connection_state
+  (device_id, state, changed_ts, last_connected_ts)
+SELECT cs.device_id, cs.state, cs.changed_ts,
+       CASE WHEN cs.state = 'online' THEN cs.changed_ts
+            ELSE (SELECT end_ts FROM alarm_events
+                   WHERE device_id = cs.device_id AND kind = 'offline'
+                     AND end_ts IS NOT NULL
+                   ORDER BY id DESC LIMIT 1)
+       END
+  FROM connection_state AS cs;
+
 CREATE TRIGGER IF NOT EXISTS reading_alarm_history AFTER INSERT ON readings
 WHEN NEW.sim = 0
 BEGIN
