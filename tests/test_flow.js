@@ -221,6 +221,7 @@ view.history = [{ts_ms: 1, temp_c: 20, segment: 0}, {ts_ms: 2, temp_c: 21, segme
 view.chartDomain = [1, 60003];
 view.y = (v) => v;
 assert.equal(component.computed.paths.call(view).length, 2);
+assert.equal(component.computed.isolatedPoints.call(view).length, 1);
 view.chartDomain = [1, 2];
 assert.equal(component.computed.paths.call(view).length, 1);
 assert.equal(view.duration({duration_s: 21}), '21 s');

@@ -89,8 +89,14 @@ query("ts_v2_chart_sql","Read dashboard v2 chart", """
 WITH base AS (
  SELECT id,CAST(strftime('%s',COALESCE(sample_ts,received_ts)) AS INTEGER)*1000 AS ts_ms,temp_c
  FROM readings WHERE """ + where + """
+), intervals AS (
+ SELECT *,ts_ms-LAG(ts_ms) OVER (ORDER BY ts_ms,id) AS prev_gap,
+ LEAD(ts_ms) OVER (ORDER BY ts_ms,id)-ts_ms AS next_gap FROM base
+), cadence AS (
+ SELECT *,CASE WHEN prev_gap IS NULL THEN next_gap WHEN next_gap IS NULL THEN prev_gap
+ ELSE MIN(prev_gap,next_gap) END AS local_gap FROM intervals
 ), gaps AS (
- SELECT *,CASE WHEN ts_ms-LAG(ts_ms) OVER (ORDER BY ts_ms,id)>60000 THEN 1 ELSE 0 END AS gap_start FROM base
+ SELECT *,CASE WHEN prev_gap>MIN(1200000,MAX(60000,2*local_gap)) THEN 1 ELSE 0 END AS gap_start FROM cadence
 ), segments AS (
  SELECT *,SUM(gap_start) OVER (ORDER BY ts_ms,id) AS segment FROM gaps
 ), buckets AS (

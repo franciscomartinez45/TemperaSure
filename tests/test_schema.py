@@ -101,6 +101,20 @@ class HistoryTest(unittest.TestCase):
         self.assertIn(18.0, [r[1] for r in chart])
         self.assertGreater(len({r[2] for r in chart}), 1)
 
+    def test_dashboard_keeps_legacy_ten_minute_series(self):
+        minutes = list(range(0, 80, 10)) + [160, 170]
+        rows = [("ts-01", "LEGACY", seq,
+                 f"2026-11-19T{minute // 60:02d}:{minute % 60:02d}:00Z",
+                 22.0, "ok", 20.0, 26.667, 0, 0)
+                for seq, minute in enumerate(minutes, 1)]
+        self.db.executemany(
+            "INSERT INTO readings(device_id,boot_id,seq,sample_ts,temp_c,status,low_c,high_c,buffered,sim) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            rows,
+        )
+        sql = next(n["sql"] for n in FLOW if n.get("name") == "Read dashboard v2 chart")
+        chart = self.db.execute(sql, {"since": None}).fetchall()
+        self.assertEqual([r[2] for r in chart], [0] * 8 + [1] * 2)
+
     def test_dashboard_state_keeps_last_connected_time(self):
         save_state = next(n["sql"] for n in FLOW
                           if n.get("name") == "Save dashboard connection state")
