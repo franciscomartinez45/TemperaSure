@@ -6,6 +6,8 @@
 #include <Wire.h>
 #include <time.h>
 #include <math.h>
+#include <esp_system.h>     // esp_reset_reason()
+#include <esp_task_wdt.h>   // task watchdog
 #include <Adafruit_BMP280.h>
 #include "iot_common.h"
 #include "iot_display.h"
@@ -24,7 +26,8 @@
 //                     +--> green/yellow/red LED, buzzer, OLED (local alarm)
 //
 // Started from our Lab 5 code (Wi-Fi + MQTT over TLS, credentials in NVS, Last Will, reconnect
-// with backoff). ATECC608A signing and a watchdog remain future work; see README.md.
+// with backoff). A task watchdog resets the board if loop() hangs (see startWatchdog).
+// ATECC608A signing remains future work; see README.md.
 //
 // Topics:
 //   iot/T10/ts-01/telemetry  JSON reading (see sendQueueHead), QoS 0, not retained
@@ -71,6 +74,16 @@ constexpr uint32_t BACKOFF_START_MS = 1000;    // first MQTT retry after 1 s ...
 constexpr uint32_t BACKOFF_MAX_MS   = 30000;   // ... doubling up to 30 s
 constexpr uint32_t ACK_RETRY_MS     = 5000;
 constexpr uint16_t QUEUE_CAPACITY  = 384;
+
+// Watchdog: if loop() stops coming round (a library call that never returns, a deadlock), the
+// ESP32 resets itself and recovers on its own: boot, local alarm, Wi-Fi, MQTT. The longest normal
+// pass of loop() is one MQTT reconnect: DNS (up to 15 s, fixed in the core) + TCP connect
+// (NET_TIMEOUT_S) + TLS handshake (TLS_HANDSHAKE_TIMEOUT_S) + CONNACK (5 s) + a few TLS writes
+// (NET_TIMEOUT_S each), about 100 s at worst. The watchdog allows more than that, so it only
+// fires on a real hang. Shorten the network timeouts first if you shorten the watchdog.
+constexpr uint32_t NET_TIMEOUT_S           = 10;    // TCP connect and each TLS write (core default 30 s)
+constexpr uint32_t TLS_HANDSHAKE_TIMEOUT_S = 30;    // core default 120 s
+constexpr uint32_t WATCHDOG_TIMEOUT_S      = 120;
 
 // ---------------- Globals ----------------
 struct Credentials {
@@ -389,6 +402,10 @@ void onMqttMessage(char* topic, byte* payload, unsigned int len) {
 
 void configureMqtt() {
   net.setCACert(BROKER_CA_PEM);
+  // Bound every blocking network step so a reconnect always fits inside the watchdog timeout.
+  // In this core (Arduino-ESP32 2.0.x) WiFiClientSecure::setTimeout takes SECONDS.
+  net.setTimeout(NET_TIMEOUT_S);
+  net.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_S);
 
   mqtt.setServer(creds.mqttHost.c_str(), MQTT_PORT);
   mqtt.setCallback(onMqttMessage);
@@ -744,6 +761,34 @@ void drawScreen() {
   d.display();
 }
 
+// Why the board last started. Printed at boot and in STATUS, so every reboot in the
+// reliability run has a cause in the Serial log (a reboot shows up in SQLite as a new boot_id).
+const char* resetReasonText(esp_reset_reason_t r) {
+  switch (r) {
+    case ESP_RST_POWERON:  return "power on";
+    case ESP_RST_EXT:      return "reset pin";
+    case ESP_RST_SW:       return "software restart (PROVISION/FORGET)";
+    case ESP_RST_PANIC:    return "crash (exception or abort)";
+    case ESP_RST_INT_WDT:  return "interrupt watchdog";
+    case ESP_RST_TASK_WDT: return "task watchdog: loop() hung";
+    case ESP_RST_WDT:      return "other watchdog";
+    case ESP_RST_BROWNOUT: return "brownout (supply voltage dropped)";
+    case ESP_RST_DEEPSLEEP:return "wake from deep sleep";
+    default:               return "unknown";
+  }
+}
+
+// The core already runs the task watchdog, but only on the idle task and with 5 s. Lengthen it
+// to WATCHDOG_TIMEOUT_S and add loop(): the core then feeds it after every pass of loop().
+// Called at the END of setup(), so the blocking Serial prompts in setup() are not watched.
+void startWatchdog() {
+  if (esp_task_wdt_init(WATCHDOG_TIMEOUT_S, true) != ESP_OK)
+    Serial.println("WARN watchdog timeout could not be set");
+  enableLoopWDT();
+  Serial.printf("Watchdog: the board resets if loop() stalls for %lu s\n",
+                (unsigned long)WATCHDOG_TIMEOUT_S);
+}
+
 // ============================================================================================
 // Serial console
 // ============================================================================================
@@ -751,7 +796,7 @@ void drawScreen() {
 void printHelp() {
 #ifdef TS_BENCH_SIM
   Serial.println("Commands: HELP | STATUS | PUB (publish now) | SIM (knob = temperature, toggle) | "
-                 "PROVISION | FORGET");
+                 "HANG (test the watchdog) | PROVISION | FORGET");
 #else
   Serial.println("Commands: HELP | STATUS | PUB (publish now) | PROVISION | FORGET");
 #endif
@@ -773,6 +818,8 @@ void printStatus() {
   Serial.print("  published ok/failed: "); Serial.print(pubOk); Serial.print("/"); Serial.print(pubFail);
   Serial.print("  queue/dropped: "); Serial.print(queueCount); Serial.print("/"); Serial.println(dropped);
   Serial.print("  reconnects: "); Serial.println(reconnects);
+  Serial.printf("  last reset: %s, up %lu s, watchdog %lu s\n", resetReasonText(esp_reset_reason()),
+                (unsigned long)(millis() / 1000), (unsigned long)WATCHDOG_TIMEOUT_S);
   Serial.printf("  sense every %lu s, publish every %lu s and on status change\n",
                 (unsigned long)(SENSE_PERIOD_MS / 1000), (unsigned long)(PUBLISH_PERIOD_MS / 1000));
 }
@@ -806,9 +853,23 @@ void handleCommand(String line) {
     senseAndDecide();
     return;
   }
+  // Watchdog test: stop loop() on purpose. The board should reset within WATCHDOG_TIMEOUT_S and
+  // print "Reset reason: task watchdog" when it starts again.
+  if (line == "HANG") {
+    Serial.printf("HANG: loop() stops now; the watchdog should reset the board within %lu s\n",
+                  (unsigned long)WATCHDOG_TIMEOUT_S);
+    for (;;) delay(1000);   // other tasks still run; only loop() stops feeding the watchdog
+  }
 #endif
   if (line == "FORGET") { goOfflineCleanly(); forgetCredentials(); Serial.println("Rebooting..."); ESP.restart(); return; }
-  if (line == "PROVISION") { goOfflineCleanly(); runProvisioning(); Serial.println("Rebooting..."); ESP.restart(); return; }
+  if (line == "PROVISION") {
+    goOfflineCleanly();
+    disableLoopWDT();        // the prompts wait for typing as long as it takes
+    runProvisioning();
+    Serial.println("Rebooting...");
+    ESP.restart();
+    return;
+  }
   Serial.println("ERR unknown command. Type HELP");
 }
 
@@ -826,6 +887,7 @@ void pollConsole() {
 
 void setup() {
   iotStartSerial("TemperaSure (Team 10 project)");
+  Serial.printf("Reset reason: %s\n", resetReasonText(esp_reset_reason()));
   loadLimits();
   iotInitI2C();
   iotInitSPI();
@@ -872,6 +934,7 @@ void setup() {
   WiFi.mode(WIFI_STA);
   configureMqtt();
   printHelp();
+  startWatchdog();
 }
 
 void loop() {

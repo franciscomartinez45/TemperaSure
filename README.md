@@ -16,7 +16,13 @@ The default alarm range is **68–80°F**. Hold button 1 (GPIO 32) for about 0.8
 
 Below the lower limit or at/above the upper limit is `alarm`. The yellow `warn` band starts 1.8°F above the lower limit and 1°F below the upper limit. The OLED shows the draft range while editing. Only saving writes to the separate `ts-limits` NVS namespace; a bad saved range falls back to 68–80°F. A save rechecks the sensor and publishes the range even if the alarm state did not change.
 
-**Bench build:** `pio run -e esp32dev-bench -t upload` adds Serial command `SIM` to use the knob as a fake sensor (59–86°F). Simulated readings carry `"sim":true`. Editing limits temporarily pauses the simulator, then resumes it. Do not use this build for the 72-hour run or final demo.
+**Bench build:** `pio run -e esp32dev-bench -t upload` adds Serial command `SIM` to use the knob as a fake sensor (59–86°F). Simulated readings carry `"sim":true`. Editing limits temporarily pauses the simulator, then resumes it. It also adds `HANG`, which stops `loop()` on purpose to test the watchdog. Do not use this build for the 72-hour run or final demo.
+
+### Watchdog and reset reasons
+
+A task watchdog resets the ESP32 if `loop()` stops running for **120 seconds**. After the reset, the board recovers by itself: local alarm, Wi-Fi, MQTT, then the queued readings. 120 seconds is longer than the slowest normal pass of `loop()`, a full MQTT reconnect. The TCP connect and TLS write timeouts are capped at 10 seconds and the TLS handshake at 30 seconds, so that reconnect takes about 100 seconds at worst. The Serial prompts at startup and during `PROVISION` are not watched, because they wait for typing.
+
+Every boot prints `Reset reason: ...`, for example power on, task watchdog, brownout or crash. `STATUS` shows the last reset reason too. In SQLite, a reboot shows up as a new `boot_id`. Keep the Serial log during the 72-hour run so each new `boot_id` can be matched to its cause.
 
 ### Wiring
 
@@ -61,8 +67,8 @@ To migrate a live deployment, move the `node_red_data` volume and this repositor
 
 ## Verification and remaining work
 
-Build both PlatformIO environments. On the physical board, test limit editing, cancel, timeout, reboot persistence, both alarm boundaries, offline operation, reconnect/ACK and queue overflow. In Node-RED, verify duplicate telemetry produces one database row, no ACK is emitted after a failed write, history survives restart, and alarm/fault/offline/recovery each send one email per live transition. Confirm the editor requires the admin password while the local dashboard opens. The 72-hour reliability run is a team-operated validation.
+Build both PlatformIO environments. On the physical board, test limit editing, cancel, timeout, reboot persistence, both alarm boundaries, offline operation, reconnect/ACK and queue overflow. Test the watchdog on the bench build: type `HANG`. The board should reset within 120 seconds and print `Reset reason: task watchdog: loop() hung`. Then it should reconnect without anyone touching it. In Node-RED, verify duplicate telemetry produces one database row, no ACK is emitted after a failed write, history survives restart, and alarm/fault/offline/recovery each send one email per live transition. Confirm the editor requires the admin password while the local dashboard opens. The 72-hour reliability run is a team-operated validation.
 
-ATECC608A signing, watchdog work and any power-saving design are separate future work. Offline history and email continue to rely on MQTT Last Will; the dashboard banner separately marks readings older than five minutes as stale.
+ATECC608A signing and any power-saving design are separate future work. Offline history and email continue to rely on MQTT Last Will; the dashboard banner separately marks readings older than five minutes as stale.
 
 **Never commit passwords.** `PROVISION` and `FORGET` change only the board's stored network credentials.
