@@ -9,6 +9,8 @@
 #include <esp_system.h>     // esp_reset_reason()
 #include <esp_task_wdt.h>   // task watchdog
 #include <Adafruit_BMP280.h>
+#include <SparkFun_ATECCX08a_Arduino_Library.h>
+#include <mbedtls/md.h>      // SHA-256 of the exact message bytes before the chip signs them
 #include "iot_common.h"
 #include "iot_display.h"
 #include "iot_provision.h"
@@ -27,15 +29,17 @@
 //
 // Started from our Lab 5 code (Wi-Fi + MQTT over TLS, credentials in NVS, Last Will, reconnect
 // with backoff). A task watchdog resets the board if loop() hangs (see startWatchdog).
-// ATECC608A signing remains future work; see README.md.
+// Every reading is signed with the ATECC608A slot 0 key, as in Lab 6 (see signPayload), and
+// Node-RED checks the signature against the public key recorded at setup.
 //
 // Topics:
-//   iot/T10/ts-01/telemetry  JSON reading (see sendQueueHead), QoS 0, not retained
+//   iot/T10/ts-01/telemetry  JSON reading (see sendQueueHead), QoS 0, not retained. The last
+//                            field is "sig": ECDSA P-256 over the bytes before it (see README.md).
 //   iot/T10/ts-01/status     "online" / "offline", retained. "offline" is the Last Will.
 //   iot/T10/ts-01/ack        Node-RED confirms SQLite insert with {boot_id,seq}.
 //
 // Serial commands at startup:  PROVISION (re-enter credentials), FORGET (erase them)
-// Serial commands while running: HELP, STATUS, PUB, PROVISION, FORGET
+// Serial commands while running: HELP, STATUS, PUB, PUBKEY, PROVISION, FORGET
 //   (+ SIM in the bench build: pio run -e esp32dev-bench)
 
 // ---------------- Device settings (not secret) ----------------
@@ -112,6 +116,11 @@ char bootId[17];
 
 Adafruit_BMP280 bmp(&Wire);
 bool bmpOk = false;
+
+ATECCX08A atecc;
+bool eccSigning = false;       // true only if the chip is locked (provisioned) and we read the key
+uint8_t devicePubKey[64];      // X||Y of the slot 0 key
+uint32_t sigOk = 0, sigFail = 0;
 
 // Ordered from best to worst, so "<" means "better than".
 enum class TempStatus : uint8_t { Ok, Warn, Alarm, Fault };
@@ -262,6 +271,71 @@ void createBootId() {
   } else Serial.println("WARN boot counter unavailable");
   snprintf(bootId, sizeof bootId, "%08lX%08lX", (unsigned long)bootCount,
            (unsigned long)esp_random());
+}
+
+// ============================================================================================
+// Device key on the ATECC608A (from Lab 6: read-only use, never lock anything)
+// ============================================================================================
+
+void toHex(const uint8_t* data, size_t len, char* out) {
+  static const char* digits = "0123456789abcdef";
+  for (size_t i = 0; i < len; i++) {
+    out[2 * i]     = digits[data[i] >> 4];
+    out[2 * i + 1] = digits[data[i] & 0x0F];
+  }
+  out[2 * len] = '\0';
+}
+
+void printPublicKey() {
+  char hex[129];
+  toHex(devicePubKey, sizeof devicePubKey, hex);
+  Serial.println("Device public key (P-256, X||Y, slot 0). Put it in .env as TS_DEVICE_PUBKEY:");
+  Serial.println(hex);
+}
+
+void initSecureElement() {
+  if (!atecc.begin(IoTPins::ATECC608A_ADDR, Wire, Serial)) {
+    Serial.println("ATECC608A not found at 0x60 (check the Qwiic cable). Readings go out unsigned.");
+    return;
+  }
+
+  // Read-only. NEVER call writeConfigSparkFun(), lockConfig(), lockDataAndOTP(),
+  // lockDataSlot0(), lock() or createNewKeyPair(): locking is permanent and the kit is reused.
+  atecc.readConfigZone(false);
+
+  char sn[2 * SERIAL_NUMBER_SIZE + 1];
+  toHex(atecc.serialNumber, SERIAL_NUMBER_SIZE, sn);
+  Serial.print("ATECC608A serial "); Serial.println(sn);
+  Serial.print("  config zone locked: "); Serial.println(atecc.configLockStatus  ? "yes" : "no");
+  Serial.print("  data/OTP locked   : "); Serial.println(atecc.dataOTPLockStatus ? "yes" : "no");
+  Serial.print("  slot 0 locked     : "); Serial.println(atecc.slot0LockStatus   ? "yes" : "no");
+
+  if (!atecc.configLockStatus || !atecc.dataOTPLockStatus) {
+    Serial.println("ATECC608A NOT PROVISIONED: ask a TA (do not lock it yourself). Readings go out unsigned.");
+    return;
+  }
+
+  // Computes the public half of the slot 0 key; the private key never leaves the chip.
+  if (!atecc.generatePublicKey(0, false)) {
+    Serial.println("ATECC608A: could not read the slot 0 public key. Readings go out unsigned.");
+    return;
+  }
+  memcpy(devicePubKey, atecc.publicKey64Bytes, sizeof devicePubKey);
+  printPublicKey();
+  eccSigning = true;
+}
+
+// Sign the exact payload bytes: SHA-256 here, ECDSA inside the chip with the slot 0 key.
+// sigHex needs 129 chars (64 bytes r||s as hex). Returns false on any error.
+bool signPayload(const char* payload, size_t len, char* sigHex) {
+  uint8_t digest[32];
+  if (mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
+                 (const unsigned char*)payload, len, digest) != 0) {
+    return false;
+  }
+  if (!atecc.createSignature(digest, 0)) return false;
+  toHex(atecc.signature, sizeof atecc.signature, sigHex);
+  return true;
 }
 
 const char* statusName(TempStatus s) {
@@ -592,6 +666,25 @@ bool sendQueueHead() {
     Serial.println("ERR telemetry JSON did not fit in buf");
     return false;
   }
+  // Sign the JSON exactly as built above, then put the signature in as the last field:
+  // ...,"dropped":0} becomes ...,"dropped":0,"sig":"<r||s>"}. Node-RED takes ,"sig":"..." out
+  // again and checks the signature over the bytes that are left. Signed at send time because
+  // "buffered" can change between resends.
+  if (eccSigning) {
+    char sigHex[129];
+    if (signPayload(buf, n, sigHex)) {
+      const size_t room = sizeof buf - (n - 1);
+      const int m = snprintf(buf + n - 1, room, ",\"sig\":\"%s\"}", sigHex);   // replaces the '}'
+      if (m < 0 || m >= (int)room) {
+        Serial.println("ERR signed telemetry did not fit in buf");
+        return false;
+      }
+      ++sigOk;
+    } else {
+      ++sigFail;
+      Serial.println("SIG FAILED (ATECC608A did not sign); sending unsigned");
+    }
+  }
   const bool ok = mqtt.publish(TOPIC_TELEMETRY.c_str(), buf, false);
   if (ok) Serial.printf("PUB seq %lu (waiting for DB ACK)\n", (unsigned long)r.seq);
   else Serial.printf("PUB FAILED seq %lu\n", (unsigned long)r.seq);
@@ -795,10 +888,10 @@ void startWatchdog() {
 
 void printHelp() {
 #ifdef TS_BENCH_SIM
-  Serial.println("Commands: HELP | STATUS | PUB (publish now) | SIM (knob = temperature, toggle) | "
+  Serial.println("Commands: HELP | STATUS | PUB (publish now) | PUBKEY | SIM (knob = temperature, toggle) | "
                  "HANG (test the watchdog) | PROVISION | FORGET");
 #else
-  Serial.println("Commands: HELP | STATUS | PUB (publish now) | PROVISION | FORGET");
+  Serial.println("Commands: HELP | STATUS | PUB (publish now) | PUBKEY | PROVISION | FORGET");
 #endif
 }
 
@@ -818,6 +911,9 @@ void printStatus() {
   Serial.print("  published ok/failed: "); Serial.print(pubOk); Serial.print("/"); Serial.print(pubFail);
   Serial.print("  queue/dropped: "); Serial.print(queueCount); Serial.print("/"); Serial.println(dropped);
   Serial.print("  reconnects: "); Serial.println(reconnects);
+  Serial.printf("  signing: %s, signed ok/failed: %lu/%lu\n",
+                eccSigning ? "ATECC608A slot 0" : "off (readings go out unsigned)",
+                (unsigned long)sigOk, (unsigned long)sigFail);
   Serial.printf("  last reset: %s, up %lu s, watchdog %lu s\n", resetReasonText(esp_reset_reason()),
                 (unsigned long)(millis() / 1000), (unsigned long)WATCHDOG_TIMEOUT_S);
   Serial.printf("  sense every %lu s, publish every %lu s and on status change\n",
@@ -841,6 +937,11 @@ void handleCommand(String line) {
   if (line == "STATUS") { printStatus(); return; }
   if (line == "PUB") {
     enqueueReading();
+    return;
+  }
+  if (line == "PUBKEY") {
+    if (!eccSigning) { Serial.println("ERR no device key (chip missing or not provisioned)"); return; }
+    printPublicKey();
     return;
   }
 #ifdef TS_BENCH_SIM
@@ -903,6 +1004,7 @@ void setup() {
 
   bmpOk = bmp.begin(IoTPins::BMP280_ADDR);
   Serial.println(bmpOk ? "BMP280 OK at 0x76" : "BMP280 not found (status will be fault)");
+  initSecureElement();   // same I2C bus; keep it at the default 100 kHz for the chip's wake-up pulse
 
   uint64_t chip = ESP.getEfuseMac();
   char idbuf[32];

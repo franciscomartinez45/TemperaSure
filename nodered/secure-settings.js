@@ -10,6 +10,9 @@ try {
 // Keep any filename already selected by an existing installation.
 settings.flowFile ||= 'flows.json';
 
+// "Validate telemetry" checks each reading's ATECC608A signature with Node's crypto module.
+settings.functionGlobalContext = { ...settings.functionGlobalContext, crypto: require('crypto') };
+
 const hash = process.env.NODE_RED_ADMIN_HASH || '';
 if (!/^\$2[aby]\$\d\d\$/.test(hash)) {
   throw new Error('NODE_RED_ADMIN_HASH must be a bcrypt password hash');
