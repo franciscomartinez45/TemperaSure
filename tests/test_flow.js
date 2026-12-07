@@ -1,23 +1,35 @@
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 
 const flow = JSON.parse(fs.readFileSync('nodered/flows.json', 'utf8'));
 const byName = (name) => flow.find((node) => node.name === name);
+const warnings = [];
+// Node-RED's global context: secure-settings.js puts Node's crypto module there.
+const globalContext = { get: (key) => ({ crypto })[key] };
 const run = (name, msg, envValues = {}, flowValues = {}, contextValues = {}) => {
   const node = byName(name);
-  const execute = new Function('msg', 'node', 'env', 'context', 'flow', node.func);
-  return execute(msg, { error: (error) => { throw new Error(error); } },
+  const execute = new Function('msg', 'node', 'env', 'context', 'flow', 'global', node.func);
+  return execute(msg, {
+    error: (error) => { throw new Error(error); },
+    warn: (text) => { warnings.push(text); },
+  },
     { get: (key) => envValues[key] },
     {
       get: (key) => contextValues[key],
       set: (key, value) => { contextValues[key] = value; },
     },
-    { get: (key) => flowValues[key], set: (key, value) => { flowValues[key] = value; } });
+    { get: (key) => flowValues[key], set: (key, value) => { flowValues[key] = value; } },
+    globalContext);
 };
 
 for (const node of flow.filter((item) => item.type === 'function')) {
-  new Function('msg', 'node', 'env', 'context', 'flow', node.func);
+  new Function('msg', 'node', 'env', 'context', 'flow', 'global', node.func);
 }
+
+process.env.NODE_RED_ADMIN_HASH = `$2b$05$${'x'.repeat(53)}`;
+const settings = require('../nodered/secure-settings.js');
+assert.equal(settings.functionGlobalContext.crypto.verify, crypto.verify);
 
 const reading = {
   device_id: 'ts-01', boot_id: 'AAAABBBBCCCCDDDD', seq: 7,
@@ -25,14 +37,57 @@ const reading = {
   limits_c: [20, 26.6667], buffered: false, sim: false,
   rssi: -55, uptime_s: 300, dropped: 0,
 };
-const validated = run('Validate telemetry', { payload: reading });
+// The MQTT node passes the exact bytes the device sent (the signature covers them).
+assert.equal(byName('reading').datatype, 'utf8');
+const raw = JSON.stringify(reading);
+const validated = run('Validate telemetry', { payload: raw });
 assert.equal(validated.params.$seq, 7);
+assert.equal(validated.signatureChecked, false);
+assert.match(warnings.pop(), /TS_DEVICE_PUBKEY is not set/);
+assert.equal(run('Validate telemetry', { payload: reading }), null);   // not the raw bytes
+assert.equal(run('Validate telemetry', { payload: '{not json' }), null);
+
+// Signed the way the firmware does it: SHA-256 of the JSON, ECDSA P-256 (the ATECC608A),
+// r||s as 128 hex, appended as the last field. The public key is X||Y as 128 hex.
+const deviceKey = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+const rawHex = (key) => {
+  const jwk = key.publicKey.export({ format: 'jwk' });
+  return Buffer.from(jwk.x, 'base64url').toString('hex') + Buffer.from(jwk.y, 'base64url').toString('hex');
+};
+const signWith = (key, body) => `${body.slice(0, -1)},"sig":"${crypto.sign('sha256', Buffer.from(body),
+  { key: key.privateKey, dsaEncoding: 'ieee-p1363' }).toString('hex')}"}`;
+const keyEnv = { TS_DEVICE_PUBKEY: rawHex(deviceKey) };
+const signed = signWith(deviceKey, raw);
+const verified = run('Validate telemetry', { payload: signed }, keyEnv);
+assert.equal(verified.signatureChecked, true);
+assert.equal(verified.reading.sig, undefined);
+assert.equal(verified.params.$seq, 7);
+assert.equal(run('Validate telemetry', { payload: signed }, { TS_DEVICE_PUBKEY: rawHex(deviceKey).toUpperCase() }).params.$seq, 7);
+assert.equal(run('Validate telemetry', { payload: signed.replace('"temp_c":27', '"temp_c":22') }, keyEnv), null);
+assert.match(warnings.pop(), /signature does not match/);
+assert.equal(run('Validate telemetry', { payload: raw }, keyEnv), null);
+assert.match(warnings.pop(), /no signature/);
+const otherKey = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+assert.equal(run('Validate telemetry', { payload: signWith(otherKey, raw) }, keyEnv), null);
+assert.equal(run('Validate telemetry', { payload: signed }, { TS_DEVICE_PUBKEY: '00'.repeat(64) }), null);
+assert.throws(() => run('Validate telemetry', { payload: signed }, { TS_DEVICE_PUBKEY: 'abc' }), /128 hex/);
+assert.equal(run('Validate telemetry', { payload: signWith(deviceKey, JSON.stringify({ ...reading, device_id: 'x' })) }, keyEnv), null);
+
+assert.match(byName('Check reading already saved').sql, /MAX\(seq\).*AS max_seq/);
 const newRoute = run('Route new or duplicate reading',
   { ...validated, payload: [{ existing: 0, previous_status: 'ok' }] });
 assert.equal(newRoute[0].previousStatus, 'ok');
 assert.equal(newRoute[1], null);
 assert.equal(run('Route new or duplicate reading',
   { ...validated, payload: [{ existing: 1, previous_status: 'ok' }] })[0], null);
+// Within a boot the queue sends in order: an unsaved reading older than the newest saved one is a replay.
+assert.equal(run('Route new or duplicate reading',
+  { ...validated, payload: [{ existing: 0, previous_status: 'ok', max_seq: 9 }] }), null);
+assert.match(warnings.pop(), /seq did not increase/);
+assert.equal(run('Route new or duplicate reading',
+  { ...validated, payload: [{ existing: 0, previous_status: 'ok', max_seq: 6 }] })[1], null);
+assert.equal(run('Route new or duplicate reading',
+  { ...validated, payload: [{ existing: 1, previous_status: 'ok', max_seq: 9 }] })[0], null);
 
 const ack = run('ACK committed reading', newRoute[0]);
 assert.deepEqual(JSON.parse(ack.payload), { boot_id: reading.boot_id, seq: 7 });

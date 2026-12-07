@@ -8,6 +8,7 @@ services:
       TZ: America/Los_Angeles
       NODE_RED_ADMIN_HASH: ${NODE_RED_ADMIN_HASH:?Set a bcrypt admin hash in .env}
       ALERT_RECIPIENTS: ${ALERT_RECIPIENTS:-}
+      TS_DEVICE_PUBKEY: ${TS_DEVICE_PUBKEY:-}
     volumes:
       - node_red_data:/data
       - ./nodered/secure-settings.js:/opt/temperasure/secure-settings.js:ro
